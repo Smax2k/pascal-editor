@@ -1,0 +1,28 @@
+{
+  "name": "@villareva/maquette",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Visionneuse 3D en lecture seule des maquettes Villarêva, servie par le CRM (lien client).",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 3010",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 3010"
+  },
+  "dependencies": {
+    "@pascal-app/core": "workspace:*",
+    "@pascal-app/nodes": "workspace:*",
+    "@pascal-app/viewer": "workspace:*",
+    "@react-three/drei": "^10",
+    "@react-three/fiber": "^9",
+    "lucide-react": "^1",
+    "react": "^19",
+    "react-dom": "^19",
+    "three": "^0.187",
+    "zustand": "^5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5",
+    "vite": "^8.4.2"
+  }
+}
