@@ -115,6 +115,25 @@ export const liveSceneRuntime: SceneRuntime = {
 }
 
 /**
+ * A private in-memory scene store for one headless session: its own
+ * environment, history and support index, so concurrent MCP HTTP sessions
+ * never read or overwrite each other's working scene. Persisted projects stay
+ * in the shared scene store the caller gives the tools.
+ */
+export function createIsolatedSceneRuntime(label = 'isolated'): SceneRuntime & { dispose(): void } {
+  const environment = createSceneEnvironment(label)
+  const store = createSceneStore(environment)
+  const source = sourceOf(store, environment)
+  return {
+    store,
+    reader: () => createDocumentReader(source, null),
+    run: (run) => environment.run(run),
+    reconcile: (before, options) => reconcileDocument(store, before, options),
+    dispose: () => environment.dispose(),
+  }
+}
+
+/**
  * Loads an already-migrated document into `store` as it is: no migration, healing or
  * normalisation runs again (a load through `setScene` would, and could change it — closing level
  * gaps, re-cutting openings). The store's history starts empty at this document.

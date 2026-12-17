@@ -109,6 +109,23 @@ untrusted code. Blender (`bpy`) modules run in the Blender binary `PASCAL_BLENDE
 (`blender -b`), with the same caveat; [Blender geometry scripts](../../wiki/blender-geometry-scripts.md)
 walks through one. `get_source` can read saved scripts without enabling compilation.
 
+### Remote compilation allowlist
+
+A network-facing MCP service should set `PASCAL_MCP_SCRIPT_ALLOWLIST` to a JSON file
+`{"sha256":["…"]}` of SHA-256 digests. When set, `compile` refuses any three.js module whose
+digest is not listed and refuses every other script language (`bpy` included) before spawning
+a worker; a missing, empty or malformed file fails closed. The digest covers the module source
+after replacing the furniture line `const W = <number>, D = <number>` with placeholders, so one
+entry covers one module template at any footprint, while any added code, import or material
+change alters the digest. `plan-maison-3d`'s `mobilier.mjs` prints the list of its furniture
+templates when invoked directly (`node mobilier.mjs`). Without the variable, local stdio use
+is unchanged.
+
+The HTTP service behind `https://pascal.sattvavibe.fr/mcp` runs with this allowlist: only the
+skill's furniture modules compile there; adapters (`runAdapter`) are not implemented by the
+local stdio/HTTP host and are refused as `adapter_unavailable`. An allowlist refusal is a tool
+error naming the refused script; no worker is spawned.
+
 ## Live editor updates
 
 When the editor and MCP server share the same `PASCAL_DATA_DIR`, MCP mutations

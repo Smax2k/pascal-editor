@@ -4,6 +4,7 @@ import '../bridge/node-shims'
 
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
+import { createIsolatedSceneRuntime } from '@pascal-app/core/runtime'
 import { sdfChecksFromEnv, setSdfChecks } from '@pascal-app/core/usage-field'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { version } from '../index'
@@ -57,15 +58,18 @@ async function main(): Promise<void> {
 
   setSdfChecks(sdfChecksFromEnv(process.env.PASCAL_SDF_CHECKS))
   const store = await createSceneStore()
+  const geometryScripts = localGeometryScripts(resolveDefaultDatabasePath())
   const createServer = () => {
-    const bridge = new SceneBridge()
+    // Un runtime par session : deux sessions HTTP ne partagent jamais la scène
+    // en mémoire (chacune charge et modifie son projet dans son propre store).
+    const bridge = new SceneBridge({ runtime: createIsolatedSceneRuntime('pascal-mcp-session') })
     if (values.scene) bridge.loadJSON(readFileSync(values.scene, 'utf8'))
     else bridge.loadDefault()
     bridge.clearHistory()
     return createPascalMcpServer({
       bridge,
       store,
-      geometryScripts: localGeometryScripts(resolveDefaultDatabasePath()),
+      geometryScripts,
     })
   }
 
