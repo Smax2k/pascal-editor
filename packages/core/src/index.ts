@@ -1026,6 +1026,7 @@ export {
   deriveZoneQuantityReport,
   type ZoneQuantityReport,
   type ZoneQuantityValue,
+  zoneNetFloorArea,
 } from './lib/zone-quantities'
 export {
   getCatalogMaterialById,

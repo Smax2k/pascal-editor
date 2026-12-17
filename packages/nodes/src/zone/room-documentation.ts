@@ -46,7 +46,7 @@ export function buildRoomFloorplanSchedule(args: {
       cells: {
         number: valueOrDash(zone.roomNumber),
         name: valueOrDash(zone.name),
-        area: formatRoomArea(report.footprintArea, args.unit),
+        area: formatRoomArea(report.netArea, args.unit),
         floorFinish: valueOrDash(zone.floorFinish),
         wallFinish: valueOrDash(zone.wallFinish),
         ceilingFinish: valueOrDash(zone.ceilingFinish),

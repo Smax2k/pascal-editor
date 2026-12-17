@@ -3,6 +3,7 @@ import { area } from '../lib/polygon-boolean'
 import { porchFramingSettings } from '../lib/porch-framing'
 import { porchPartOf } from '../lib/porch-framing-sync'
 import { roomFloorChoices } from '../lib/room-floor-choices'
+import { zoneNetFloorArea } from '../lib/zone-quantities'
 import { roofFaceOf } from '../registry/roofs'
 import type {
   AnyNode,
@@ -81,11 +82,13 @@ export function wallSummary(nodes: SceneNodes, wall: WallNode) {
   }
 }
 
-function zoneSize(zone: ZoneNode) {
+function zoneSize(zone: ZoneNode, nodes?: Readonly<Record<string, AnyNode>>) {
   const xs = zone.polygon.map((point) => point[0])
   const zs = zone.polygon.map((point) => point[1])
   return {
     areaSqMeters: round2(area([{ outer: zone.polygon, holes: zone.holes ?? [] }])),
+    // Fork Villarêva : surface nette (nu intérieur, escalier et trémie déduits), celle du plan 2D.
+    ...(nodes ? { netAreaSqMeters: round2(zoneNetFloorArea(zone, nodes)) } : {}),
     bounds: {
       width: round2(Math.max(...xs) - Math.min(...xs)),
       depth: round2(Math.max(...zs) - Math.min(...zs)),
@@ -127,7 +130,7 @@ const zoneSummary = (nodes: SceneNodes, zone: ZoneNode) => ({
   wallMaterial: zone.wallMaterial ?? null,
   wallOverrides: zone.wallOverrides ?? [],
   ...unitOf(nodes, zone.id),
-  ...zoneSize(zone),
+  ...zoneSize(zone, nodes as Readonly<Record<string, AnyNode>>),
   floor_choices: roomFloorChoices(nodes, zone.id),
 })
 
@@ -175,7 +178,7 @@ function levelSummary(nodes: SceneNodes, level: LevelNode) {
       id: zone.id,
       name: zone.name,
       holes: zone.holes ?? [],
-      ...zoneSize(zone),
+      ...zoneSize(zone, nodes as Readonly<Record<string, AnyNode>>),
       floor_choices: roomFloorChoices(nodes, zone.id),
     })),
     slabs: ofType(content, 'slab').map((slab) => ({

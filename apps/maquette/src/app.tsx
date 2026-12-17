@@ -2,6 +2,7 @@ import { EXPLODED_GAP } from '@pascal-app/core'
 import { LiveWalkthroughController, SceneEnvironment, useViewer, Viewer } from '@pascal-app/viewer'
 import {
   Box,
+  ChevronDown,
   Eye,
   Footprints,
   Layers,
@@ -19,6 +20,19 @@ type Affichage = 'maison' | 'eclatee' | string // un identifiant de niveau = cou
 type Murs = 'up' | 'cutaway' | 'down'
 
 const tactile = typeof window !== 'undefined' && matchMedia('(pointer: coarse)').matches
+// Téléphone (portrait ou paysage) : panneaux repliés pour laisser voir la maquette.
+const REQUETE_COMPACT = '(max-width: 640px), (max-height: 500px)'
+
+function useCompact() {
+  const [compact, setCompact] = useState(() => matchMedia(REQUETE_COMPACT).matches)
+  useEffect(() => {
+    const m = matchMedia(REQUETE_COMPACT)
+    const suivre = () => setCompact(m.matches)
+    m.addEventListener('change', suivre)
+    return () => m.removeEventListener('change', suivre)
+  }, [])
+  return compact
+}
 
 function Bouton({
   actif,
@@ -46,9 +60,31 @@ export function App({ maquette }: { maquette: Maquette }) {
   const [murs, setMurs] = useState<Murs>('up')
   const visite = useViewer((s) => s.walkthroughMode)
   const etages = maquette.niveaux.filter((n) => !n.toit)
+  const compact = useCompact()
+  const [panneauOuvert, setPanneauOuvert] = useState(!compact)
+  const [aideVue, setAideVue] = useState(true)
+  useEffect(() => setPanneauOuvert(!compact), [compact])
+
+  // L'aide s'efface au premier geste sur la maquette.
+  useEffect(() => {
+    if (!aideVue) return
+    const masquer = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.tagName === 'CANVAS') setAideVue(false)
+    }
+    window.addEventListener('pointerdown', masquer)
+    return () => window.removeEventListener('pointerdown', masquer)
+  }, [aideVue])
+
+  const libelleAffichage =
+    affichage === 'maison'
+      ? 'Toute la maison'
+      : affichage === 'eclatee'
+        ? 'Vue éclatée'
+        : (etages.find((n) => n.id === affichage)?.nom ?? 'Niveau')
 
   // Un niveau isolé se lit murs coupés : murs hauts, on verrait le dessus du plafond.
   const choisirAffichage = (a: Affichage) => {
+    if (compact) setPanneauOuvert(false)
     setAffichage(a)
     setMurs(a === 'maison' || a === 'eclatee' ? 'up' : 'cutaway')
     setTour((t) => t + 1)
@@ -116,40 +152,56 @@ export function App({ maquette }: { maquette: Maquette }) {
             </div>
           </header>
 
-          <nav aria-label="Niveaux" className="panneau niveaux">
-            <div className="legende">
-              <Layers size={14} /> Niveaux
-            </div>
-            <Bouton actif={affichage === 'maison'} onClick={() => choisirAffichage('maison')}>
-              <Box size={15} /> Toute la maison
-            </Bouton>
-            {[...etages].reverse().map((n) => (
-              <Bouton
-                actif={affichage === n.id}
-                key={n.id}
-                onClick={() => choisirAffichage(n.id)}
-                titre="Masque les niveaux du dessus et la toiture"
-              >
-                <PanelTop size={15} /> {n.nom}
-              </Bouton>
-            ))}
-            <Bouton actif={affichage === 'eclatee'} onClick={() => choisirAffichage('eclatee')}>
-              <LayoutGrid size={15} /> Vue éclatée
-            </Bouton>
-            <div className="legende">
-              <Eye size={14} /> Murs
-            </div>
-            <div className="groupe">
-              <Bouton actif={murs === 'up'} onClick={() => setMurs('up')}>
-                Hauts
-              </Bouton>
-              <Bouton actif={murs === 'cutaway'} onClick={() => setMurs('cutaway')}>
-                Coupés
-              </Bouton>
-              <Bouton actif={murs === 'down'} onClick={() => setMurs('down')}>
-                Bas
-              </Bouton>
-            </div>
+          <nav aria-label="Niveaux" className="panneau niveaux" data-ouvert={panneauOuvert}>
+            <button
+              aria-expanded={panneauOuvert}
+              className="bouton bascule"
+              onClick={() => setPanneauOuvert((o) => !o)}
+              type="button"
+            >
+              <Layers size={15} />
+              <span className="bascule-texte">
+                {panneauOuvert ? 'Niveaux' : libelleAffichage}
+                {!panneauOuvert && murs !== 'up' && (
+                  <span className="discret"> · murs {murs === 'cutaway' ? 'coupés' : 'bas'}</span>
+                )}
+              </span>
+              <ChevronDown className="chevron" size={15} />
+            </button>
+            {panneauOuvert && (
+              <div className="contenu">
+                <Bouton actif={affichage === 'maison'} onClick={() => choisirAffichage('maison')}>
+                  <Box size={15} /> Toute la maison
+                </Bouton>
+                {[...etages].reverse().map((n) => (
+                  <Bouton
+                    actif={affichage === n.id}
+                    key={n.id}
+                    onClick={() => choisirAffichage(n.id)}
+                    titre="Masque les niveaux du dessus et la toiture"
+                  >
+                    <PanelTop size={15} /> {n.nom}
+                  </Bouton>
+                ))}
+                <Bouton actif={affichage === 'eclatee'} onClick={() => choisirAffichage('eclatee')}>
+                  <LayoutGrid size={15} /> Vue éclatée
+                </Bouton>
+                <div className="legende">
+                  <Eye size={14} /> Murs
+                </div>
+                <div className="groupe">
+                  <Bouton actif={murs === 'up'} onClick={() => setMurs('up')}>
+                    Hauts
+                  </Bouton>
+                  <Bouton actif={murs === 'cutaway'} onClick={() => setMurs('cutaway')}>
+                    Coupés
+                  </Bouton>
+                  <Bouton actif={murs === 'down'} onClick={() => setMurs('down')}>
+                    Bas
+                  </Bouton>
+                </div>
+              </div>
+            )}
           </nav>
 
           <nav aria-label="Vues" className="panneau vues">
@@ -159,7 +211,7 @@ export function App({ maquette }: { maquette: Maquette }) {
               </Bouton>
             ))}
             <Bouton onClick={() => choisirVue(vue)} titre="Recadrer">
-              <RotateCcw size={15} />
+              <RotateCcw aria-label="Recadrer" size={15} />
             </Bouton>
             {!tactile && (
               <Bouton onClick={entrerVisite} titre="Se promener à hauteur d’yeux">
@@ -168,11 +220,13 @@ export function App({ maquette }: { maquette: Maquette }) {
             )}
           </nav>
 
-          <div className="aide">
-            {tactile
-              ? 'Un doigt pour tourner, deux pour zoomer et se déplacer.'
-              : 'Clic gauche : tourner · clic droit : se déplacer · molette : zoomer et entrer'}
-          </div>
+          {aideVue && (
+            <div className="aide">
+              {tactile
+                ? 'Un doigt pour tourner, deux pour zoomer et se déplacer.'
+                : 'Clic gauche : tourner · clic droit : se déplacer · molette : zoomer et entrer'}
+            </div>
+          )}
         </>
       )}
 

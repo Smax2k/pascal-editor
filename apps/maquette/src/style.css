@@ -30,20 +30,24 @@ body,
 
 .entete {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: calc(16px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--panneau);
   border: 1px solid var(--bord);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
   backdrop-filter: blur(10px);
-  max-width: calc(100vw - 32px);
+  max-width: min(460px, calc(100vw - 32px));
+  pointer-events: none;
 }
 
 .titre {
   font-weight: 650;
   font-size: 1rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sous-titre {
@@ -65,19 +69,54 @@ body,
 }
 
 .niveaux {
-  top: 96px;
-  left: 16px;
+  top: calc(96px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
   flex-direction: column;
   min-width: 180px;
+  max-height: calc(100dvh - 190px);
+  overflow-y: auto;
+}
+
+.niveaux .contenu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bascule {
+  justify-content: flex-start;
+  font-weight: 600;
+}
+
+.bascule-texte {
+  flex: 1;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bascule .chevron {
+  transition: transform 0.15s ease;
+  color: var(--discret);
+}
+
+.bascule[aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
+}
+
+.discret {
+  color: var(--discret);
+  font-weight: 400;
 }
 
 .vues {
-  bottom: 44px;
+  bottom: calc(44px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-wrap: nowrap;
   max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .legende {
@@ -162,19 +201,100 @@ body,
   color: var(--texte);
 }
 
-@media (max-width: 640px) {
+@media (pointer: coarse) {
+  .bouton {
+    min-height: 44px;
+    min-width: 44px;
+    justify-content: center;
+    padding: 8px 12px;
+  }
+  .niveaux .bouton {
+    justify-content: flex-start;
+  }
+  .groupe .bouton {
+    justify-content: center;
+  }
+}
+
+/* Téléphone, portrait ou paysage : en-tête d'une ligne, panneau replié en
+   pastille, vues sur une ligne qui défile, rien au milieu de la maquette. */
+@media (max-width: 640px), (max-height: 500px) {
+  .entete {
+    top: calc(8px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    max-width: none;
+    padding: 7px 12px;
+    border-radius: 10px;
+  }
+  .titre {
+    font-size: 0.92rem;
+  }
+  .sous-titre {
+    font-size: 0.7rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .niveaux {
-    top: auto;
-    bottom: 140px;
-    left: 8px;
+    top: calc(64px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
     min-width: 0;
+    padding: 4px;
+    max-height: calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .niveaux[data-ouvert='true'] {
+    min-width: 200px;
+    padding: 8px;
   }
   .vues {
-    bottom: 36px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    transform: none;
+    max-width: none;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 4px;
+    gap: 2px;
+  }
+  .vues::-webkit-scrollbar {
+    display: none;
+  }
+  .vues .bouton {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    min-width: 40px;
   }
   .aide {
+    bottom: calc(70px + env(safe-area-inset-bottom));
     white-space: normal;
     text-align: center;
-    width: calc(100vw - 32px);
+    width: max-content;
+    max-width: calc(100vw - 48px);
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.85);
+    pointer-events: none;
+  }
+}
+
+/* Paysage bas : l'en-tête se réduit au titre pour garder de la hauteur. */
+@media (max-height: 500px) {
+  .entete {
+    right: auto;
+    max-width: 50vw;
+  }
+  .sous-titre {
+    display: none;
+  }
+  .niveaux {
+    top: calc(52px + env(safe-area-inset-top));
+  }
+  .vues {
+    left: auto;
+    max-width: calc(100vw - 16px);
   }
 }

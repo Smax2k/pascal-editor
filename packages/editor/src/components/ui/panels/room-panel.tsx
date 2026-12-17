@@ -17,7 +17,7 @@ import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 
 import { startCeilingEdit } from '../../../lib/ceiling-edit-session'
 import { resolveOverlayPolicy } from '../../../lib/interaction/overlay-policy'
 import { finishScriptCode } from '../../../lib/geometry-script/finish-scripts'
-import { formatAreaLabel, formatLinearMeasurement } from '@pascal-app/core'
+import { formatAreaLabel, formatLinearMeasurement, zoneNetFloorArea } from '@pascal-app/core'
 import { addMezzanineStairs } from '../../../lib/mezzanine-stairs'
 import { roomFloorBase, roomRelativeFloorHeight } from '../../../lib/room-construction-commands'
 import { mezzanineElevationBounds } from '../../../lib/room-handle-drag'
@@ -414,7 +414,15 @@ function RoomStats({ room }: { room: RoomSelectionRecord }) {
       : 0
   const { height } = roomInsideHeight(room, nodes)
   const stats = [
-    { label: i18n._({ id: 'editor.panels.roomPanel.area', message: 'Area' }), value: formatAreaLabel(room.area, unit, 2) },
+    // Fork Villarêva : surface nette (nu intérieur, escalier et trémie déduits), comme le plan 2D.
+    {
+      label: i18n._({ id: 'editor.panels.roomPanel.area', message: 'Area' }),
+      value: formatAreaLabel(
+        zone?.type === 'zone' ? zoneNetFloorArea(zone, nodes as never) : room.area,
+        unit,
+        2,
+      ),
+    },
     { label: i18n._({ id: 'editor.panels.roomPanel.perimeter', message: 'Perimeter' }), value: formatLinearMeasurement(perimeter, unit, metricNotation) },
     {
       label: i18n._({ id: 'editor.panels.roomPanel.height', message: 'Height' }),

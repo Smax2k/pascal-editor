@@ -266,7 +266,24 @@ export default function ZoneQuantitiesPanel() {
           </div>
           <div className="flex items-baseline gap-2 px-2.5 py-2 font-mono text-[10px]">
             <span className="text-cyan-800">A</span>
-            <span>{formatAreaLabel(report.footprintArea, unit, 2)}</span>
+            <span
+              title={i18n._({
+                id: 'node.zone.quantitiesPanel.netArea',
+                message: 'Net floor area (inner faces, stair and stairwell excluded)',
+              })}
+            >
+              {formatAreaLabel(report.netArea, unit, 2)}
+            </span>
+            <span
+              className="text-slate-500"
+              title={i18n._({
+                id: 'node.zone.quantitiesPanel.centerlineArea',
+                message: 'Area to the wall centerlines',
+              })}
+            >
+              ({formatAreaLabel(report.footprintArea, unit, 2)}{' '}
+              {i18n._({ id: 'node.zone.quantitiesPanel.centerlineShort', message: 'axis' })})
+            </span>
             <span className="ml-auto text-slate-600">P</span>
             <span>{formatLinearMeasurement(report.perimeter, unit, metricNotation)}</span>
           </div>

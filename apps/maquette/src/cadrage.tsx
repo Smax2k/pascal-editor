@@ -1,7 +1,7 @@
 import { OrbitControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Vector3 } from 'three'
+import { type PerspectiveCamera, Vector3 } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Emprise } from './chargement'
 
@@ -17,22 +17,34 @@ export const VUES: { id: Vue; nom: string }[] = [
 ]
 
 // Plan Pascal : x vers l'est, z vers le sud, y vers le haut.
-function poseDe(vue: Vue, e: Emprise) {
+// La distance tient compte du champ de vision et du format de l'écran : en
+// portrait, c'est l'angle horizontal, étroit, qui borne le cadrage.
+function poseDe(vue: Vue, e: Emprise, fov: number, aspect: number, marge = 1) {
   const cx = (e.min[0] + e.max[0]) / 2
   const cz = (e.min[1] + e.max[1]) / 2
-  const taille = Math.max(e.max[0] - e.min[0], e.max[1] - e.min[1], e.hauteur)
-  const d = taille * 1.45
-  const cible = new Vector3(cx, e.hauteur * 0.35, cz)
-  const h = e.hauteur * 0.45
-  const position = {
-    perspective: new Vector3(cx - d * 0.62, taille * 0.75, cz + d * 0.78),
-    dessus: new Vector3(cx, d * 1.35, cz + 0.01),
-    sud: new Vector3(cx, h, cz + d),
-    nord: new Vector3(cx, h, cz - d),
-    est: new Vector3(cx + d, h, cz),
-    ouest: new Vector3(cx - d, h, cz),
-  }[vue]
-  return { position, cible }
+  const lx = e.max[0] - e.min[0]
+  const lz = e.max[1] - e.min[1]
+  const rayon = 0.5 * Math.hypot(lx, lz, e.hauteur)
+  const vertical = (fov * Math.PI) / 180
+  const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect)
+  const d = (rayon / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.08 * marge
+  const cible = new Vector3(cx, e.hauteur * 0.42, cz)
+  const direction = {
+    perspective: new Vector3(-0.55, 0.5, 0.68),
+    dessus: new Vector3(0, 1, 0.0001),
+    sud: new Vector3(0, 0.12, 1),
+    nord: new Vector3(0, 0.12, -1),
+    est: new Vector3(1, 0.12, 0),
+    ouest: new Vector3(-1, 0.12, 0),
+  }[vue].normalize()
+  return { position: cible.clone().addScaledVector(direction, d), cible }
+}
+
+// ?camera=x,y,z,cx,cy,cz impose la première pose (captures de contrôle).
+function poseImposee() {
+  const v = new URLSearchParams(location.search).get('camera')?.split(',').map(Number)
+  if (!v || v.length !== 6 || v.some((n) => !Number.isFinite(n))) return null
+  return { position: new Vector3(v[0], v[1], v[2]), cible: new Vector3(v[3], v[4], v[5]) }
 }
 
 export function Cadrage({
@@ -47,7 +59,7 @@ export function Cadrage({
   actif: boolean
 }) {
   const controles = useRef<OrbitControlsImpl>(null)
-  const { camera, invalidate } = useThree()
+  const { camera, invalidate, size } = useThree()
   const animation = useRef<{
     depart: Vector3
     arrivee: Vector3
@@ -58,7 +70,10 @@ export function Cadrage({
 
   // `tour` relance le cadrage même si la vue demandée n'a pas changé.
   useEffect(() => {
-    const { position, cible } = poseDe(vue, emprise)
+    const p = camera as PerspectiveCamera
+    const { position, cible } =
+      (tour === 0 ? poseImposee() : null) ??
+      poseDe(vue, emprise, p.fov ?? 50, size.width / size.height)
     const c = controles.current
     animation.current = {
       depart: camera.position.clone(),
@@ -68,7 +83,7 @@ export function Cadrage({
       t: tour === 0 ? 1 : 0,
     }
     invalidate()
-  }, [vue, tour, emprise, camera, invalidate])
+  }, [vue, tour, emprise, camera, invalidate, size.width, size.height])
 
   useFrame((_, delta) => {
     const a = animation.current

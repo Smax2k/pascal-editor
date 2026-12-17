@@ -3,6 +3,7 @@ import type { AnyNodeId } from '../schema/types'
 import { resolveCeilingHeight } from '../services/level-height'
 import { getWallTop } from '../services/storey'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
+import { stairSegmentFootprints } from '../systems/stair/stair-footprint'
 import { sampleWallCenterline } from '../systems/wall/wall-curve'
 import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import { levelWallCover } from './plate-surface'
@@ -28,6 +29,12 @@ export type ZoneQuantityValue =
 export type ZoneQuantityReport = {
   classification: 'footprint' | 'enclosed-room'
   footprintArea: number
+  /**
+   * Net floor area (fork Villarêva): the zone minus the bodies of its level's walls, the
+   * stairs standing on the level and the floor openings (stairwells) cut into its floor, as a
+   * floor plan's room schedule measures it (to the inner faces of the walls).
+   */
+  netArea: number
   perimeter: number
   edgeLengths: number[]
   boundaryWallIds: string[]
@@ -296,6 +303,45 @@ function unavailable(reason: string): ZoneQuantityValue {
   return { status: 'unavailable', reason }
 }
 
+/**
+ * Net floor area of a zone (fork Villarêva) : footprint minus the bodies of the level's walls,
+ * minus the stairs that stand on or arrive at the level and the floor openings drawn on its floor. This is
+ * the area a floor plan schedules (inner faces of the walls, stair and stairwell excluded); the
+ * zone polygon itself follows the wall centerlines.
+ */
+export function zoneNetFloorArea(
+  zone: Pick<ZoneNode, 'polygon' | 'holes' | 'parentId'>,
+  sceneNodes: Readonly<Record<string, AnyNode>>,
+): number {
+  const footprint = { outer: zone.polygon, holes: zone.holes ?? [] }
+  const levelId = zone.parentId
+  if (!levelId) return area([footprint])
+  const levelNodes = Object.values(sceneNodes).filter((node) => node?.parentId === levelId)
+  const walls = levelNodes.filter((node): node is WallNode => node.type === 'wall')
+  const cuts: Polygon[] = []
+  // A stair arriving on this level takes its whole plan footprint here too, as a floor plan
+  // hatches it (the floor over its first risers is not counted as room).
+  const arriving = Object.values(sceneNodes).filter(
+    (node) =>
+      node?.type === 'stair' &&
+      node.parentId !== levelId &&
+      (node as AnyNode & { toLevelId?: string }).toLevelId === levelId,
+  )
+  for (const node of [...levelNodes, ...arriving]) {
+    if (node.type === 'stair') {
+      for (const ring of stairSegmentFootprints(node as never, sceneNodes)) {
+        if (ring.length >= 3) cuts.push({ outer: ring, holes: [] })
+      }
+    } else if (node.type === 'floor-opening') {
+      const opening = node as AnyNode & { polygon?: Ring; drawnOn?: string }
+      if (opening.drawnOn === 'floor' && (opening.polygon?.length ?? 0) >= 3)
+        cuts.push({ outer: opening.polygon!, holes: [] })
+    }
+  }
+  const removed = union([...levelWallCover(walls), ...cuts])
+  return area(difference(footprint, removed))
+}
+
 export function deriveZoneQuantityReport(
   zone: ZoneNode,
   sceneNodes: Readonly<Record<string, AnyNode>>,
@@ -305,6 +351,7 @@ export function deriveZoneQuantityReport(
     return {
       classification: 'footprint',
       footprintArea: 0,
+      netArea: 0,
       perimeter: 0,
       edgeLengths: [],
       boundaryWallIds: [],
@@ -430,6 +477,7 @@ export function deriveZoneQuantityReport(
   return {
     classification: topologyEnclosesZone || boundaryWallSpans ? 'enclosed-room' : 'footprint',
     footprintArea,
+    netArea: zoneNetFloorArea(zone, sceneNodes as Readonly<Record<string, AnyNode>>),
     perimeter,
     edgeLengths,
     boundaryWallIds,

@@ -5,6 +5,7 @@ import {
   type GeometryContext,
   polygonInteriorPoint,
   type ZoneNode,
+  zoneNetFloorArea,
 } from '@pascal-app/core'
 
 export function buildZoneContextualDimensions(
@@ -14,7 +15,11 @@ export function buildZoneContextualDimensions(
   if (node.autoFromWalls && node.enclosureStatus === 'open') return null
   const polygon = node.polygon
   if (polygon.length < 3) return null
-  const area = footprintArea([{ outer: polygon, holes: node.holes ?? [] }])
+  // Fork Villarêva : surface nette (nu intérieur des murs, escalier et trémie déduits), comme
+  // le métré du plan 2D ; à l'axe des murs sans scène.
+  const area = ctx.sceneNodes
+    ? zoneNetFloorArea(node, ctx.sceneNodes as Readonly<Record<string, never>>)
+    : footprintArea([{ outer: polygon, holes: node.holes ?? [] }])
   const centroid = polygonInteriorPoint(node, true)
   if (area <= 1e-6) return null
 
