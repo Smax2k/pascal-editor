@@ -21,7 +21,7 @@ import {
   Ruler,
   Tags,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Cadrage, VUES, type Vue } from './cadrage'
 import type { Maquette } from './chargement'
@@ -29,6 +29,10 @@ import { Construction } from './construction'
 import { Coupe } from './coupe'
 import { useEclairage } from './eclairage'
 import { Hauteurs, hauteursFacade, PositionHauteurs } from './hauteurs'
+import { angleTexte, type Point } from './implantation/donnees'
+import { Exterieurs } from './implantation/jardin'
+import { LectureMesure, OutilMesure } from './implantation/mesure'
+import { Boussole, Legende, OutilsSite } from './implantation/panneau'
 import { departVisite, piecesDuNiveau } from './pieces'
 import { estFacade, profilSol } from './profil'
 import { ProjectionSol } from './projection-sol'
@@ -61,15 +65,19 @@ function Bouton({
   niveau,
   children,
   titre,
+  nom,
 }: {
   actif?: boolean
   onClick: () => void
   niveau?: string
   children: React.ReactNode
   titre?: string
+  nom?: string
 }) {
   return (
     <button
+      aria-label={nom}
+      aria-description={titre}
       aria-pressed={actif}
       className="bouton"
       data-niveau={niveau}
@@ -86,7 +94,32 @@ export function App({ maquette }: { maquette: Maquette }) {
   const [pret, setPret] = useState(false)
   const [erreur, setErreur] = useState(false)
   const logiciel = useViewer((s) => s.softwareRenderer)
-  const [vue, setVue] = useState<Vue>('perspective')
+  const { jardin, implantation, orientation } = maquette
+  const [vue, setVue] = useState<Vue>(() => {
+    const params = new URLSearchParams(location.search)
+    return implantation && jardin && !params.has('camera') && params.get('vue') !== 'maison'
+      ? 'implantation'
+      : 'perspective'
+  })
+  const compact = useCompact()
+  const [masques, setMasques] = useState(new Set<string>())
+  // Sur téléphone, dégager les accès en Implantation. Parcelle garde son
+  // relevé par défaut pour les captures. Un choix explicite prime ensuite.
+  const [pointsChoisis, setPointsChoisis] = useState(false)
+  const couchesMasquees = useMemo(
+    () =>
+      compact && jardin && vue === 'implantation' && !pointsChoisis
+        ? new Set([...masques, 'points'])
+        : masques,
+    [compact, jardin, vue, pointsChoisis, masques],
+  )
+  const [opacite, setOpacite] = useState(1)
+  const [aPlat, setAPlat] = useState(false)
+  const [echecFond, setEchecFond] = useState(false)
+  const signalerFond = useCallback(() => setEchecFond(true), [])
+  const [mesure, setMesure] = useState(false)
+  const [points, setPoints] = useState<Point[]>([])
+  const ligne = useRef<HTMLDivElement>(null)
   const [tour, setTour] = useState(0)
   const [tourCadre, setTourCadre] = useState(-1)
   const [affichage, setAffichage] = useState<Affichage>('maison')
@@ -94,7 +127,9 @@ export function App({ maquette }: { maquette: Maquette }) {
   const [surfaces, setSurfaces] = useState(true)
   const [cotes, setCotes] = useState(false)
   const { terrain, parcelle, niveaux } = maquette
-  const [sol, setSol] = useState<Sol>(terrain?.initial ?? 'TN')
+  const [sol, setSol] = useState<Sol>(
+    jardin?.etat === 'avant' && terrain?.double ? 'TN' : (terrain?.initial ?? 'TN'),
+  )
   const reperes = useRef<HTMLDivElement>(null)
   const etiquettes = useRef<HTMLDivElement>(null)
   const trace = useRef<SVGPathElement>(null)
@@ -111,12 +146,17 @@ export function App({ maquette }: { maquette: Maquette }) {
   const etages = niveaux.filter((n) => !n.toit)
   const niveau = etages.find((n) => n.id === affichage)
   const sousSol = niveau != null && niveau.index < 0
-  const sectionnable = niveau && !sousSol && !visite && (vue === 'perspective' || vue === 'dessus')
-  const altitude = sectionnable && coupe !== null ? niveau.sol + coupe : null
   const sansTerrain =
     !visite && (sousSol || (affichage === 'eclatee' && niveaux.some((n) => n.index < 0)))
-  const voirReperes = !visite && vue === 'parcelle' && terrain && !sansTerrain
+  const planSite = !visite && (vue === 'parcelle' || vue === 'implantation')
+  const avant = planSite && !!jardin?.masquerBatiment
+  const cleScene = avant ? `avant-${sol}` : sol
+  useLayoutEffect(() => maquette.masquerProjet(avant), [maquette, avant])
+  const plat = planSite && aPlat && !echecFond
+  const voirReperes = planSite && terrain && !sansTerrain
+  const pointsVisibles = voirReperes && !couchesMasquees.has('points')
   const nodes = useScene((s) => s.nodes)
+  const site = useMemo(() => Object.values(nodes).find((n) => n.type === 'site'), [nodes])
   const eclairage = useEclairage(logiciel, vue, !!niveau, visite)
   const niveauVisite = niveau ?? (visite ? etages.find((n) => n.index === 0) : undefined)
   const pieces = useMemo(
@@ -124,28 +164,36 @@ export function App({ maquette }: { maquette: Maquette }) {
     [nodes, niveauVisite],
   )
   const depart = useMemo(() => (visite ? departVisite(pieces) : null), [visite, pieces])
+  const sectionnable =
+    niveau &&
+    (!sousSol || pieces.length > 0) &&
+    !visite &&
+    (vue === 'perspective' || vue === 'dessus')
+  const altitude = sectionnable && coupe !== null ? niveau.sol + coupe : null
   const plan = !visite && vue === 'dessus' && pieces.length > 0
   const profil = useMemo(
     () =>
       !visite && !sansTerrain && estFacade(vue) ? profilSol(nodes, vue, maquette.emprise) : null,
     [nodes, visite, sansTerrain, vue, maquette.emprise],
   )
-  const intervalle = voirReperes ? terrain.intervalle : undefined
-  const masquerSol = sansTerrain || profil !== null
+  const intervalle = voirReperes && !masques.has('courbes') ? terrain.intervalle : undefined
+  const masquerSol = sansTerrain || profil !== null || plat
   useBelowGrade(!masquerSol)
   useGroundWindowBox(!masquerSol && !!niveau)
-  const compact = useCompact()
   const [panneauOuvert, setPanneauOuvert] = useState(!compact)
   const hauteurs = useMemo(
-    () => (profil && affichage === 'maison' ? hauteursFacade(nodes, niveaux) : []),
-    [profil, affichage, nodes, niveaux],
+    () =>
+      estFacade(vue) && !visite && affichage === 'maison'
+        ? hauteursFacade(nodes, niveaux, vue)
+        : [],
+    [vue, visite, affichage, nodes, niveaux],
   )
-  const voirCotes = cotes && hauteurs.length > 1 && !(compact && panneauOuvert)
+  const voirCotes = cotes && hauteurs.length > 0 && !(compact && panneauOuvert)
   const autreProfil = useMemo(() => {
     const autre = voirCotes && terrain?.autre(sol)
     return autre && estFacade(vue) ? profilSol(nodes, vue, maquette.emprise, autre) : null
   }, [voirCotes, terrain, sol, vue, nodes, maquette.emprise])
-  const [aideVue, setAideVue] = useState(true)
+  const [aideVue, setAideVue] = useState(vue === 'perspective')
   useEffect(() => setPanneauOuvert(!compact), [compact])
 
   const basculerPanneau = () => {
@@ -175,7 +223,10 @@ export function App({ maquette }: { maquette: Maquette }) {
     if (compact) setPanneauOuvert(false)
     setAideVue(false)
     setAffichage(a)
-    if (vue === 'parcelle' && a !== 'maison') setVue('perspective')
+    if (planSite) {
+      setVue('perspective')
+      setMesure(false)
+    }
     setCoupe(1.2)
     setTour((t) => t + 1)
   }
@@ -184,6 +235,7 @@ export function App({ maquette }: { maquette: Maquette }) {
   // reste centré sur son volume quand les niveaux supérieurs disparaissent.
   const emprise = useMemo(() => {
     if (vue === 'parcelle' && parcelle) return parcelle
+    if (vue === 'implantation' && maquette.implantation) return maquette.implantation
     const e = maquette.emprise
     if (affichage === 'eclatee' && niveaux.length)
       return {
@@ -239,7 +291,8 @@ export function App({ maquette }: { maquette: Maquette }) {
   const choisirVue = (id: Vue) => {
     setAideVue(false)
     if (compact) setPanneauOuvert(false)
-    if (id === 'parcelle') setAffichage('maison')
+    if (id === 'parcelle' || id === 'implantation') setAffichage('maison')
+    setMesure(false)
     setVue(id)
     setTour((t) => t + 1)
   }
@@ -271,6 +324,7 @@ export function App({ maquette }: { maquette: Maquette }) {
   }
 
   const entrerVisite = () => {
+    setMesure(false)
     useViewer.getState().setWalkthroughInputMode(tactile ? 'touch' : 'desktop')
     flushSync(() => useViewer.getState().setWalkthroughMode(true))
     if (tactile) return
@@ -280,6 +334,16 @@ export function App({ maquette }: { maquette: Maquette }) {
   }
 
   const recadrer = () => setTour((t) => t + 1)
+  const choixSol = terrain?.double && !sansTerrain && (
+    <div className="groupe">
+      <Bouton actif={sol === 'TN'} onClick={() => choisirSol('TN')} titre="Terrain naturel (TN)">
+        Naturel
+      </Bouton>
+      <Bouton actif={sol === 'TF'} onClick={() => choisirSol('TF')} titre="Terrain fini (TF)">
+        Fini
+      </Bouton>
+    </div>
+  )
 
   if (erreur)
     return (
@@ -301,14 +365,32 @@ export function App({ maquette }: { maquette: Maquette }) {
         presentation={eclairage}
         onRenderError={() => setErreur(true)}
         onSceneReadyChange={setPret}
-        sceneReadyKey={sol}
+        sceneReadyKey={cleScene}
         sceneReadyMaxWaitMs={15_000}
         renderContext="viewer"
         renderMode={visite ? 'continuous' : 'on-demand'}
         selectionManager="custom"
         useBvh={false}
       >
-        <Construction key={sol} />
+        <Construction key={cleScene} />
+        {site && jardin && (
+          <Exterieurs
+            site={site}
+            jardin={jardin}
+            sol={sol}
+            cache={sansTerrain || profil !== null || (!!niveau && !visite)}
+            masques={masques}
+            plat={plat}
+            alpha={
+              !echecFond &&
+              (planSite || (vue === 'perspective' && !visite && affichage === 'maison'))
+                ? opacite
+                : 0
+            }
+            erreur={signalerFond}
+          />
+        )}
+        {planSite && mesure && <OutilMesure ligne={ligne} points={points} poser={setPoints} />}
         {!logiciel && <SceneEnvironment />}
         <Cadrage
           actif={!visite}
@@ -329,7 +411,7 @@ export function App({ maquette }: { maquette: Maquette }) {
             cadre={maquette.emprise}
           />
         )}
-        {voirReperes && <PositionReperes conteneur={reperes} />}
+        {pointsVisibles && <PositionReperes conteneur={reperes} />}
         {plan && surfaces && <PositionSurfaces conteneur={etiquettes} pieces={pieces} />}
         <LiveWalkthroughController startAt={depart} onExit={recadrer} />
       </Viewer>
@@ -343,19 +425,31 @@ export function App({ maquette }: { maquette: Maquette }) {
             </svg>
           )}
           {voirCotes && <Hauteurs conteneur={reperesHauteurs} hauteurs={hauteurs} />}
-          {voirReperes && <Reperes conteneur={reperes} terrain={terrain} sol={sol} />}
+          {pointsVisibles && <Reperes conteneur={reperes} terrain={terrain} sol={sol} />}
           {plan && surfaces && <Surfaces conteneur={etiquettes} pieces={pieces} />}
-          {voirReperes && !(compact && panneauOuvert) && (
+          {planSite && mesure && (
+            <LectureMesure ligne={ligne} points={points} fermer={() => setMesure(false)} />
+          )}
+          {planSite && !(compact && panneauOuvert) && (
             <div className="cartouche-sol" data-sol={sol}>
-              <strong>{sol === 'TN' ? 'Sol naturel' : 'Sol fini'}</strong>
-              {terrain.zeroNGF == null ? ' · m / RDC' : ' · m NGF'}
-              {intervalle && (
-                <span>
-                  Courbes :{' '}
-                  {intervalle < 1
-                    ? `${Math.round(intervalle * 100)} cm`
-                    : `${intervalle.toLocaleString('fr-FR')} m`}
-                </span>
+              <Boussole orientation={orientation} />
+              {plat ? (
+                <strong>Contrôle à plat</strong>
+              ) : (
+                voirReperes && (
+                  <>
+                    <strong>{sol === 'TN' ? 'Sol naturel' : 'Sol fini'}</strong>
+                    {terrain.zeroNGF == null ? ' · m / RDC' : ' · m NGF'}
+                    {intervalle && (
+                      <span>
+                        Courbes :{' '}
+                        {intervalle < 1
+                          ? `${Math.round(intervalle * 100)} cm`
+                          : `${intervalle.toLocaleString('fr-FR')} m`}
+                      </span>
+                    )}
+                  </>
+                )
               )}
             </div>
           )}
@@ -386,7 +480,7 @@ export function App({ maquette }: { maquette: Maquette }) {
             >
               <Layers size={15} />
               <span className="bascule-texte">
-                {panneauOuvert ? 'Niveaux' : voirReperes ? 'Terrain' : libelleAffichage}
+                {planSite ? 'Terrain' : panneauOuvert ? 'Niveaux' : libelleAffichage}
                 {!panneauOuvert && altitude != null && (
                   <span className="discret"> · coupe {coupe === 1.2 ? '1,20' : '0,30'} m</span>
                 )}
@@ -395,9 +489,38 @@ export function App({ maquette }: { maquette: Maquette }) {
             </button>
             {panneauOuvert && (
               <div className="contenu">
-                <Bouton actif={affichage === 'maison'} onClick={() => choisirAffichage('maison')}>
+                <Bouton
+                  actif={!planSite && affichage === 'maison'}
+                  onClick={() => choisirAffichage('maison')}
+                >
                   <Box size={15} /> Toute la maison
                 </Bouton>
+                {planSite && choixSol}
+                {planSite && (
+                  <OutilsSite
+                    jardin={jardin}
+                    terrain={terrain}
+                    masques={couchesMasquees}
+                    basculer={(id) => {
+                      if (id === 'points') setPointsChoisis(true)
+                      const suivants = new Set(masques)
+                      if (couchesMasquees.has(id)) suivants.delete(id)
+                      else suivants.add(id)
+                      setMasques(suivants)
+                    }}
+                    mesures={mesure}
+                    mesurer={() => {
+                      setMesure(!mesure)
+                      setPoints([])
+                      if (compact) setPanneauOuvert(false)
+                    }}
+                    plat={plat}
+                    basculerPlat={() => setAPlat(!aPlat)}
+                    alpha={opacite}
+                    opacite={setOpacite}
+                    erreur={echecFond}
+                  />
+                )}
                 {[...etages].reverse().map((n) => (
                   <Bouton
                     actif={affichage === n.id}
@@ -439,7 +562,7 @@ export function App({ maquette }: { maquette: Maquette }) {
                     <Tags size={15} /> Pièces et surfaces
                   </Bouton>
                 )}
-                {hauteurs.length > 1 && (
+                {hauteurs.length > 0 && (
                   <Bouton
                     actif={cotes}
                     onClick={basculerCotes}
@@ -453,16 +576,7 @@ export function App({ maquette }: { maquette: Maquette }) {
                     <div className="legende">
                       <Mountain size={14} /> Terrain
                     </div>
-                    {terrain?.double && (
-                      <div className="groupe">
-                        <Bouton actif={sol === 'TN'} onClick={() => choisirSol('TN')}>
-                          Naturel
-                        </Bouton>
-                        <Bouton actif={sol === 'TF'} onClick={() => choisirSol('TF')}>
-                          Fini
-                        </Bouton>
-                      </div>
-                    )}
+                    {!planSite && choixSol}
                     {terrain && (
                       <div className="datum">
                         {sol === 'TN' ? 'Terrain naturel' : 'Terrain fini'}
@@ -475,7 +589,7 @@ export function App({ maquette }: { maquette: Maquette }) {
                             <br />
                             Pente moyenne A-A
                             <br />
-                            Nord → sud :{' '}
+                            Axe du bâti N → S :{' '}
                             {terrain.pentes[sol]?.toLocaleString('fr-FR', {
                               maximumFractionDigits: 2,
                               signDisplay: 'exceptZero',
@@ -487,16 +601,43 @@ export function App({ maquette }: { maquette: Maquette }) {
                     )}
                   </>
                 )}
+                {(planSite || estFacade(vue)) && <Legende orientation={orientation} />}
               </div>
             )}
           </nav>
 
           <nav aria-label="Vues" className="panneau vues" inert={!pret}>
-            {VUES.map((v) => (
-              <Bouton actif={vue === v.id} key={v.id} onClick={() => choisirVue(v.id)}>
-                {v.nom}
+            {implantation && (
+              <Bouton actif={vue === 'implantation'} onClick={() => choisirVue('implantation')}>
+                <Carte size={15} /> Implantation
               </Bouton>
-            ))}
+            )}
+            {VUES.map((v) => {
+              const axe = estFacade(v.id)
+                ? orientation.site[{ nord: 0, est: 1, sud: 2, ouest: 3 }[v.id]]
+                : null
+              const angle =
+                axe?.azimut == null
+                  ? 'Nord inconnu'
+                  : `${orientation.propose ? '≈ ' : ''}${angleTexte(axe.azimut)}`
+              return (
+                <Bouton
+                  actif={vue === v.id}
+                  key={v.id}
+                  onClick={() => choisirVue(v.id)}
+                  nom={v.nom}
+                  titre={axe ? `Axe ${axe.axe} du site · ${angle}` : undefined}
+                >
+                  {axe ? (
+                    <span className="axe">
+                      {v.nom} site<small>{axe.azimut == null ? 'N ?' : angle}</small>
+                    </span>
+                  ) : (
+                    v.nom
+                  )}
+                </Bouton>
+              )
+            })}
             {parcelle && (
               <Bouton actif={vue === 'parcelle'} onClick={() => choisirVue('parcelle')}>
                 <Carte size={15} /> Parcelle

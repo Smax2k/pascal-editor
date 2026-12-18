@@ -28,6 +28,16 @@ body,
   touch-action: none;
 }
 
+html:has(.ecran[data-alpha='true']),
+body:has(.ecran[data-alpha='true']),
+#root:has(.ecran[data-alpha='true']) {
+  background: transparent;
+}
+
+.ecran[data-studio] {
+  pointer-events: none;
+}
+
 .entete {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top));
@@ -161,6 +171,26 @@ body,
 .piece span {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cartouche-sol.plateformes {
+  max-width: min(22rem, 42vw);
+  max-height: 28dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.plateformes div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.7em;
+  color: var(--texte);
+}
+
+.plateformes b {
   white-space: nowrap;
 }
 
@@ -479,6 +509,15 @@ body,
 }
 
 @media (max-width: 640px) and (min-height: 501px) {
+  .cartouche-sol.plateformes {
+    top: calc(126px + env(safe-area-inset-top));
+    max-width: calc(100vw - 36px);
+    max-height: 18dvh;
+  }
+  .ecran:has(.niveaux[data-ouvert='true']) .plateformes {
+    display: none;
+  }
+
   .niveaux[data-ouvert='true'] {
     max-height: min(46dvh, calc(100dvh - 270px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   }

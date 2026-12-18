@@ -1,7 +1,15 @@
 import { Vector3 } from 'three'
 import type { Emprise } from './chargement'
 
-export type Vue = 'perspective' | 'dessus' | 'nord' | 'sud' | 'est' | 'ouest' | 'parcelle'
+export type Vue =
+  | 'perspective'
+  | 'dessus'
+  | 'nord'
+  | 'sud'
+  | 'est'
+  | 'ouest'
+  | 'parcelle'
+  | 'implantation'
 type Zone = { left: number; top: number; right: number; bottom: number }
 type Ecran = { width: number; height: number }
 
@@ -37,6 +45,7 @@ export function poseDe(
     perspective: interieur ? new Vector3(-0.43, 0.92, 0.54) : new Vector3(-0.55, 0.43, 0.73),
     dessus: new Vector3(0, 1, 0.0001),
     parcelle: new Vector3(0, 1, 0.0001),
+    implantation: new Vector3(0, 1, 0.0001),
     sud: new Vector3(0, 0, 1),
     nord: new Vector3(0, 0, -1),
     est: new Vector3(1, 0, 0),
@@ -56,7 +65,7 @@ export function poseDe(
   const poses = zones.map((zone) => {
     const w = Math.max(1, zone.right - zone.left),
       h = Math.max(1, zone.bottom - zone.top)
-    const part = vue === 'parcelle' ? 0.92 : 0.96
+    const part = vue === 'parcelle' || vue === 'implantation' ? 0.92 : 0.96
     let d = 2,
       demiHauteur = 0.01
     for (const p of coins) {

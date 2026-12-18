@@ -10,15 +10,31 @@ const format = new Intl.NumberFormat('fr-FR', {
 })
 
 export function Surfaces({ conteneur, pieces }: Props) {
+  const plateformes = pieces.flatMap((p) =>
+    (p.studio?.plateformes ?? []).map((sol) => ({ ...sol, piece: p.nom })),
+  )
   return (
-    <div className="surfaces" ref={conteneur}>
-      {pieces.map((p) => (
-        <div className="piece" key={p.id}>
-          <strong>{p.nom}</strong>
-          <span>{format.format(p.surface)} m²</span>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className="surfaces" ref={conteneur}>
+        {pieces.map((p) => (
+          <div className="piece" key={p.id}>
+            <strong>{p.nom}</strong>
+            <span>{format.format(p.studio ? p.studio.netteMm2 / 1e6 : p.surface)} m²</span>
+          </div>
+        ))}
+      </div>
+      {plateformes.length > 0 && (
+        <aside className="cartouche-sol plateformes">
+          <strong>Plateformes · surfaces séparées</strong>
+          {plateformes.map(({ id, zMm, mm2, piece }) => (
+            <div key={id}>
+              {id} · {piece} · {zMm > 0 ? '+' : ''}
+              {format.format(zMm / 1000)} m <b>{format.format(mm2 / 1e6)} m²</b>
+            </div>
+          ))}
+        </aside>
+      )}
+    </>
   )
 }
 
@@ -31,7 +47,7 @@ export function PositionSurfaces({ conteneur, pieces }: Props) {
     if (!root || !('isOrthographicCamera' in camera)) return
     const echelle = camera.zoom
     const obstacles: Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>[] = Array.from(
-      document.querySelectorAll('.entete, .panneau'),
+      document.querySelectorAll('.entete, .panneau, .plateformes'),
       (element) => element.getBoundingClientRect(),
     )
     camera.updateMatrixWorld()

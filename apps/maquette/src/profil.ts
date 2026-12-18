@@ -10,7 +10,7 @@ import type { Emprise } from './chargement'
 import type { Vue } from './pose'
 
 type Point = [number, number]
-type Facade = 'sud' | 'nord' | 'ouest' | 'est'
+export type Facade = 'sud' | 'nord' | 'ouest' | 'est'
 
 export function estFacade(vue: Vue): vue is Facade {
   return vue === 'sud' || vue === 'nord' || vue === 'ouest' || vue === 'est'

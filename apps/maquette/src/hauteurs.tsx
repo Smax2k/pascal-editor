@@ -3,6 +3,8 @@ import { useFrame } from '@react-three/fiber'
 import { type RefObject, useMemo } from 'react'
 import { Vector3 } from 'three'
 import type { Emprise, Niveau } from './chargement'
+import { faitages } from './couverture'
+import type { Facade } from './profil'
 import { cote } from './terrain'
 import './hauteurs.css'
 
@@ -11,7 +13,11 @@ type Props = { conteneur: RefObject<HTMLDivElement | null>; hauteurs: Hauteur[] 
 
 // Les lignes sont projetées à l'altitude réelle de la scène, mais les
 // inscriptions sont relatives au sol fini du RDC, même sur une ancienne scène.
-export function hauteursFacade(nodes: Record<string, AnyNode>, niveaux: Niveau[]): Hauteur[] {
+export function hauteursFacade(
+  nodes: Record<string, AnyNode>,
+  niveaux: Niveau[],
+  vue?: Facade,
+): Hauteur[] {
   const tous = Object.values(nodes)
   const sols = niveaux.filter(
     (n) =>
@@ -26,12 +32,20 @@ export function hauteursFacade(nodes: Record<string, AnyNode>, niveaux: Niveau[]
   if (!rdc || new Set(sols.map((n) => n.index)).size !== sols.length) return []
   const ligne = (nom: string, y: number) => ({ nom, y, valeur: y - rdc.sol })
   const result = sols.map((n) => ligne(n.index ? `R+${n.index}` : 'RDC', n.sol))
+  const ajouter = (nom: string, y: number) => {
+    if (Number.isFinite(y) && !result.some((h) => h.nom === nom && Math.abs(h.y - y) < 0.0005))
+      result.push(ligne(nom, y))
+  }
   for (const niveau of niveaux.filter((n) => nodes[n.id]?.visible)) {
+    if (niveau.sommetBlocs !== undefined) {
+      ajouter('Sommet', niveau.sommetBlocs)
+      continue
+    }
     const pans = tous.flatMap((s) => {
       if (s.type !== 'roof-segment' || !s.visible || !s.parentId) return []
       const toit = nodes[s.parentId]
       if (toit?.type !== 'roof' || !toit.visible || toit.parentId !== niveau.id) return []
-      return [{ s, base: niveau.bas + toit.position[1] + s.position[1] }]
+      return [{ s, toit, base: niveau.bas + toit.position[1] + s.position[1] }]
     })
     if (!pans.length) continue
     if (!niveau.toit) {
@@ -39,19 +53,20 @@ export function hauteursFacade(nodes: Record<string, AnyNode>, niveaux: Niveau[]
         if (s.roofType !== 'shed' || !s.metadata?.rainwaterLanding) continue
         const rive = s.depth / 2 + getRoofSegmentDeckReach(s).z
         const y = base + getPitchedCoverY(s, rive)
-        if (!result.some((h) => h.nom === 'Égout bas' && Math.abs(h.y - y) < 0.0005))
-          result.push(ligne('Égout bas', y))
+        ajouter('Égout bas', y)
       }
       continue
     }
-    // Une cote d'égout unique n'a de sens que sur le deux-pans symétrique.
-    // La hauteur forfaitaire d'un niveau technique ne doit jamais être cotée.
-    if (pans.length === 1 && pans[0].s.roofType === 'gable') {
-      const { s, base } = pans[0]
-      const rive = s.depth / 2 + getRoofSegmentDeckReach(s).z
-      result.push(ligne('Égout', base + getPitchedCoverY(s, rive)), ligne('Sommet', niveau.haut))
-    } else if (pans.every(({ s }) => s.roofType === 'flat')) {
-      result.push(ligne('Terrasse', niveau.haut))
+    const parent = nodes[niveau.id]?.parentId
+    const bat = parent ? nodes[parent] : null
+    const pignons = pans.filter(({ s }) => s.roofType === 'gable')
+    for (const f of faitages(pignons, nodes, bat?.type === 'building' ? bat : null, rdc.sol, vue)) {
+      if (f.cache) continue
+      ajouter('Égout', f.egout)
+      ajouter(pignons.length > 1 ? 'Faîtage' : 'Sommet', f.sommet)
+    }
+    if (pans.every(({ s }) => s.roofType === 'flat')) {
+      ajouter('Terrasse', niveau.haut)
     }
   }
   return result.sort((a, b) => b.y - a.y)

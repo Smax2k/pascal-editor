@@ -19,12 +19,14 @@ import {
 } from '@pascal-app/core'
 import { planFootprintCorners } from '@pascal-app/core/plan-footprint'
 import type { Niveau } from './chargement'
+import { type SolStudio, surfacesStudio } from './surfaces-studio'
 
 type Point = Ring[number]
 export type Piece = {
   id: string
   nom: string
   surface: number
+  studio?: SolStudio
   sol: number
   net: MultiPolygon
   libre: MultiPolygon
@@ -36,16 +38,13 @@ export type Piece = {
 // change jamais la surface : on ne le retire que pour placer le texte et l'œil.
 export function piecesDuNiveau(nodes: Record<AnyNodeId, AnyNode>, niveau: Niveau): Piece[] {
   const etage = nodes[niveau.id as AnyNodeId]
-  if (
-    etage?.type !== 'level' ||
-    !etage.visible ||
-    !etage.parentId ||
-    niveau.index < 0 ||
-    niveau.toit
-  )
-    return []
+  if (etage?.type !== 'level' || !etage.visible || !etage.parentId || niveau.toit) return []
   const batiment = nodes[etage.parentId as AnyNodeId]
   if (batiment?.type !== 'building' || !batiment.visible) return []
+  const references = surfacesStudio(nodes, batiment, etage.id)
+  // Les anciens niveaux négatifs servent de vide sanitaire. Seul un
+  // sous-sol avec des pièces Studio vérifiées peut porter des étiquettes.
+  if (niveau.index < 0 && !references?.size) return []
   const monde = ([x, z]: Point) => levelLocalToWorldXZ(batiment, x, z)
   const niveauVisible = Object.values(nodes).filter((n) => n.parentId === etage.id && n.visible)
   const auSol: Ring[] = [],
@@ -97,6 +96,7 @@ export function piecesDuNiveau(nodes: Record<AnyNodeId, AnyNode>, niveau: Niveau
       id: zone.id,
       nom: zone.name,
       surface,
+      studio: references?.get(zone.id),
       sol: niveau.sol,
       net,
       libre,

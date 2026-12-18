@@ -1,0 +1,108 @@
+.boussole {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--texte);
+}
+.boussole svg {
+  color: var(--accent);
+}
+.ecran:has(.axes-site) .niveaux {
+  box-sizing: border-box;
+  max-height: calc(100dvh - 212px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  scroll-padding-top: 54px;
+}
+.ecran:has(.axes-site) .bascule {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  background: white;
+}
+.axes-site b {
+  display: block;
+  margin-top: 5px;
+}
+.azimuts {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+}
+.couches {
+  display: flex;
+  flex-direction: column;
+}
+.couches .bouton[aria-pressed='true'] {
+  background: transparent;
+  color: var(--accent);
+}
+.couches .bouton[aria-pressed='false'] {
+  color: var(--discret);
+  text-decoration: line-through;
+}
+.couches .bouton:hover {
+  background: #2f5d5010;
+}
+.opacite input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  height: 30px;
+  accent-color: var(--accent);
+}
+.mesure-trait {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  background: #7d280b;
+  outline: 1px solid white;
+  transform-origin: left center;
+  pointer-events: none;
+}
+.mesure-trait::before,
+.mesure-trait::after {
+  content: '';
+  position: absolute;
+  top: -4px;
+  width: 7px;
+  height: 7px;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: #7d280b;
+}
+.mesure-trait::before { left: -5px; }
+.mesure-trait::after { right: -5px; }
+.ecran .aide.mesure {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  pointer-events: auto;
+  bottom: calc(108px + env(safe-area-inset-bottom));
+  box-shadow: 0 2px 6px #0001;
+}
+.mesure .bouton {
+  color: white;
+  background: var(--accent);
+}
+.ecran .vues .axe {
+  display: grid;
+  gap: 0;
+  line-height: 1.15;
+  text-align: center;
+}
+.axe small {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+@media (pointer: coarse) {
+  .opacite input { height: 44px; }
+}
+@media (max-width: 640px), (max-height: 500px) {
+  .ecran .aide.mesure { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  .ecran:has(.axes-site) .niveaux {
+    max-height: min(48dvh, calc(100dvh - 150px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  }
+}
+@media (max-height: 500px) {
+  .ecran .aide.mesure { bottom: calc(8px + env(safe-area-inset-bottom)); }
+}

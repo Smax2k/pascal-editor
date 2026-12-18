@@ -5,7 +5,7 @@ import type { Vue } from './pose'
 
 // Une maquette doit se lire de la même façon à toute heure. Les ombres
 // donnent du relief et ne constituent pas une étude d'ensoleillement.
-const ECLAIRAGE: SitePresentation = {
+export const ECLAIRAGE: SitePresentation = {
   edges: 'off',
   shadows: true,
   lighting: {
@@ -29,7 +29,7 @@ const ECLAIRAGE: SitePresentation = {
 
 // Sans accélération, garder le verre et les rangs de couverture tout en
 // évitant la carte d'ombres et le calcul des reflets d'environnement.
-const ECLAIRAGE_LEGER: SitePresentation = {
+export const ECLAIRAGE_LEGER: SitePresentation = {
   shadows: false,
   edges: 'off',
   lighting: {
@@ -51,6 +51,7 @@ export function useEclairage(logiciel: boolean, vue: Vue, interieur: boolean, vi
       ouest: [-0.7, 1, -0.42],
       dessus: [-0.23, 1, 0.17],
       parcelle: [0.18, 1, 0.13],
+      implantation: [0.18, 1, 0.13],
       perspective: interieur ? [-0.32, 1, 0.24] : null,
     }
     setKeyLightDirectionOverride(directions[vue])
