@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { FLAT_GROUND_Y } from '../../lib/site-ground-height'
+import { encodeTerrainField } from '../../lib/terrain-codec'
+import { createTerrainField } from '../../lib/terrain-field'
 import { BuildingNode } from '../../schema/nodes/building'
 import {
   DownspoutNode,
@@ -14,8 +17,14 @@ import { LeanToExtensionNode } from '../../schema/nodes/lean-to-extension'
 import { LevelNode } from '../../schema/nodes/level'
 import { RoofNode } from '../../schema/nodes/roof'
 import { RoofSegmentNode } from '../../schema/nodes/roof-segment'
+import { SiteNode } from '../../schema/nodes/site'
 import type { AnyNode, AnyNodeId } from '../../schema/types'
+import {
+  automaticDownspoutUpdates,
+  resolveAutomaticDownspoutLength,
+} from '../../systems/roof/automatic-downspout'
 import useScene from '../use-scene'
+import { planSceneNodeChanges } from './node-actions'
 
 type RafFn = (cb: (t: number) => void) => number
 ;(globalThis as unknown as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= ((
@@ -122,6 +131,26 @@ describe('roof segment default gutters', () => {
     expect(generatedDownspouts(current)).toHaveLength(6)
   })
 
+  test('a flat site and a surveyed site at the same grade give the same pipe length', () => {
+    const segment = RoofSegmentNode.parse({ roofType: 'gable', wallHeight: 3 })
+    const gutter = GutterNode.parse({
+      roofSegmentId: segment.id,
+      profile: 'half-round',
+      size: 0.065,
+    })
+    const grid = createTerrainField({ rows: 2, cols: 2, step: 0.001 })
+    grid.heights.fill(Math.round(FLAT_GROUND_Y / grid.step))
+    const flat = SiteNode.parse({})
+    const surveyed = SiteNode.parse({ terrain: encodeTerrainField(grid) })
+    const length = (site: SiteNode) =>
+      resolveAutomaticDownspoutLength({ [site.id]: site }, segment, gutter, 0)
+    expect(length(flat)).toBeCloseTo(length(surveyed), 6)
+    expect(length(flat) + FLAT_GROUND_Y).toBeCloseTo(
+      resolveAutomaticDownspoutLength({}, segment, gutter, 0),
+      6,
+    )
+  })
+
   test('extends automatic downspouts from an upper floor to ground level', () => {
     const lower = LevelNode.parse({
       id: 'level_lower' as never,
@@ -172,6 +201,74 @@ describe('roof segment default gutters', () => {
     for (const downspout of generatedDownspouts(current)) {
       expect(downspout.length).toBeCloseTo(3.158270110646816)
     }
+  })
+
+  test('receivers update existing runs across roofs on create, move, resize and deletion', () => {
+    const building = BuildingNode.parse({})
+    const lower = LevelNode.parse({ parentId: building.id, level: 0, height: 3 })
+    const upper = LevelNode.parse({ parentId: building.id, level: 1 })
+    const main = RoofNode.parse({ parentId: upper.id, position: [0, 2.8, 0] })
+    const segment = RoofSegmentNode.parse({
+      parentId: main.id,
+      metadata: { autoGutter: true },
+      width: 10.3,
+      depth: 7.7,
+      wallThickness: 0.3,
+      fascia: true,
+    })
+    const apron = RoofNode.parse({ parentId: lower.id, position: [0, 2.6, 5.85] })
+    const deck = RoofSegmentNode.parse({
+      parentId: apron.id,
+      roofType: 'shed',
+      metadata: { rainwaterLanding: true },
+      pitch: 6,
+      width: 10.3,
+      depth: 4,
+      trim: { back: 0.15 },
+      fasciaHighEdge: false,
+    })
+    const store = useScene.getState()
+    store.createNodes([building, lower, upper, main, segment, apron].map((node) => ({ node })))
+    const south = generatedGutters(useScene.getState().nodes[segment.id] as RoofSegmentNode).find(
+      (gutter) => getDefaultGutterSide(gutter) === '+Z',
+    )!
+    const pipes = generatedDownspouts(
+      useScene.getState().nodes[segment.id] as RoofSegmentNode,
+    ).filter((node) => node.gutterId === south.id)
+    expect(pipes).toHaveLength(2)
+    const auto = pipes[0]!
+    const manual = pipes[1]!
+    const current = () => useScene.getState().nodes[auto.id] as DownspoutNodeType
+    const grade = current().length
+    store.updateNode(manual.id, { lengthMode: 'manual', length: 1.275 })
+    store.createNode(deck, apron.id)
+    const landed = current().length
+    expect(landed).toBeLessThan(grade - 2)
+    expect(current().metadata.rainwaterDischarge).toBe('kickout')
+    store.updateNode(deck.id, { position: [0, 0.23, 0] })
+    expect(current().length).toBeCloseTo(landed - 0.23, 7)
+    store.applyNodeChanges({ update: [{ id: apron.id, data: { position: [20, 2.6, 5.85] } }] })
+    expect(current().length).toBeCloseTo(grade, 7)
+    expect(current().metadata.rainwaterDischarge).toBeUndefined()
+    store.updateNode(apron.id, { position: apron.position })
+    store.updateNode(deck.id, { shingleThickness: deck.shingleThickness + 0.01 })
+    expect(current().length).toBeCloseTo(landed - 0.23 - 0.01 / Math.cos(Math.PI / 30), 7)
+    store.updateNode(deck.id, { metadata: { rainwaterLanding: false } })
+    expect(current().length).toBeCloseTo(grade, 7)
+    store.updateNode(deck.id, { metadata: deck.metadata })
+    expect(current().metadata.rainwaterDischarge).toBe('kickout')
+    const plan = planSceneNodeChanges(useScene.getState(), { delete: [deck.id] })
+    expect(plan.nodes[auto.id]).toMatchObject({ length: grade, terminal: 'splash' })
+    expect(plan.changedIds).toContain(auto.id)
+    expect(current().length).toBeLessThan(grade)
+    store.deleteNode(deck.id)
+    expect(current().length).toBeCloseTo(grade, 7)
+    store.updateNode(segment.id, { width: 10.5 })
+    expect(useScene.getState().nodes[manual.id]).toMatchObject({
+      lengthMode: 'manual',
+      length: 1.275,
+    })
+    expect(automaticDownspoutUpdates(useScene.getState().nodes)).toEqual([])
   })
 
   test('preserves generated gutter ids, settings, outlets, and downspout links on resize', () => {

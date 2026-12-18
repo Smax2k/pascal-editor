@@ -6,6 +6,7 @@ import {
   getRoofWallBandMaterial,
   getSegmentFasciaMaterial,
   isGlazedRoofSegment,
+  parseMaterialRef,
   type RoofNode,
   type RoofSegmentNode,
 } from '@pascal-app/core'
@@ -64,6 +65,13 @@ export function roofMaterialSlots(
   const heel =
     getRoofWallBandMaterial(node, 'heel') ??
     (parent ? getRoofWallBandMaterial(parent, 'heel') : undefined)
+  const heelSlot = make('heel', heel, face ?? trimDefault)
+  // A wall's scene paint needs the scene registry. Slot defaults only take
+  // catalog finishes or colors. An inline heel paint outranks fallbackRef.
+  if (face && parseMaterialRef(face)?.kind === 'scene') {
+    heelSlot.defaultRef = trimDefault
+    if (!heel?.material) heelSlot.fallbackRef = face
+  }
   return [
     make('edge', edge, trimDefault),
     make('wall', wall, 'library:preset-softwhite', 'ceiling'),
@@ -74,7 +82,7 @@ export function roofMaterialSlots(
       'ceiling',
     ),
     make('top', spec('top'), 'library:roof-terracottatiles'),
-    make('heel', heel, face ?? trimDefault),
+    heelSlot,
     make(
       'gable-left',
       node.type === 'roof-segment' ? (getRoofWallBandMaterial(node, 'gable-left') ?? edge) : edge,

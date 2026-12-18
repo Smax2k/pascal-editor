@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { GeometryScriptSource } from '../geometry-source'
+import { FloorPattern } from './floor-pattern'
 import { SurfacePaintRegion } from './surface-paint-region'
 
 /**
@@ -35,6 +36,7 @@ export const ZoneNode = BaseNode.extend({
       thickness: z.number().min(0.02).optional(),
       sourceSlabId: z.templateLiteral(['slab_', z.string()]).optional(),
       finish: z.union([z.string(), z.record(z.string(), z.unknown())]).optional(),
+      pattern: FloorPattern.optional(),
       regions: z.array(SurfacePaintRegion).optional(),
       script: ZoneFloorScript.optional(),
       // How far the floor steps down from the floor it would otherwise share, metres (a porch
@@ -126,6 +128,7 @@ export const ZoneNode = BaseNode.extend({
   - spaceRole: generic site/analysis zone or architectural room
   - roomNumber/finishes/ceilingHeight/occupancy: construction-document room metadata
   - floor.regions / ceiling.regions: painted parts of the room's floor and ceiling ([x, z] polygons, later wins)
+  - floor.pattern: indicative boards or tiles on the room's solid floor paint, without added thickness; painted regions keep their own finish
   - floor.script: a three.js module that builds the room's floor finish (boards, tiles) for its floor polygon, drawn over the floor; it owns its colours
   - floor.drop: metres the floor steps down from the floor it would share (a porch under the house's floor); an explicit floor.elevation wins
   - roomType: "porch", "deck" or "patio" for a room outside the house (outdoors even when covered); absent, an ordinary room

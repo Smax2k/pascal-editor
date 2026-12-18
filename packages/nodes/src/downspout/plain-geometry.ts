@@ -9,7 +9,7 @@ import {
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
-import { computeEaveY } from '../gutter/eave-snap'
+import { computeSharedEaveY } from '../gutter/eave-align'
 import { resolveGutterOutletById } from '../gutter/outlet-lookup'
 import { copyPlainMeshPart } from '../shared/plain-geometry'
 import { roofAccessorySlotDescriptor } from '../shared/roof-accessory-plain'
@@ -53,11 +53,11 @@ export function resolveDownspoutDependencies(
 }
 
 export function downspoutSegmentLocalPose(
-  gutter: Pick<GutterNode, 'position' | 'rotation'>,
+  gutter: GutterNode,
   segment: RoofSegmentNode,
   outlet: DownspoutOutletPose,
 ) {
-  const liveEaveY = computeEaveY(segment)
+  const liveEaveY = computeSharedEaveY(gutter, segment, [])
   const gutterRotY = gutter.rotation ?? 0
   const gutterX = gutter.position[0] ?? 0
   const gutterZ = gutter.position[2] ?? 0

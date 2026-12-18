@@ -1,8 +1,8 @@
 import { surfaceHostOf } from '../registry/surface-host'
-import { computeGutterEaveY, GUTTER_EAVE_TUCK_INWARD } from '../schema/nodes/gutter'
+import { computeGutterEaveY, getGutterEnvelope } from '../schema/nodes/gutter'
 import { getRidgeVentLinesForSegment } from '../schema/nodes/ridge-vent'
 import { getRoofSegmentVisibleTopBounds, type RoofSegmentNode } from '../schema/nodes/roof-segment'
-import { getRoofShapeEaveOverhang, getRoofShapeEaveSides } from '../schema/nodes/roof-segment-shape'
+import { getRoofShapeEaveSides } from '../schema/nodes/roof-segment-shape'
 import type { AnyNode } from '../schema/types'
 
 export type RoofSurfaceLine = {
@@ -39,9 +39,7 @@ export function roofSegmentLines(segment: RoofSegmentNode): RoofSurfaceLine[] {
     feature: `ridge:${line.name === 'Ridge Vent' ? 'main' : line.name === 'high-eave' ? 'high-eave' : `${line.name === 'Slope Ridge Vent' ? 'lower' : 'hip'}:${(line.start[0] + line.end[0]) < 0 ? 'left' : 'right'}:${(line.start[1] + line.end[1]) < 0 ? 'back' : 'front'}`}`,
     rotation: Math.atan2(line.start[1] - line.end[1], line.end[0] - line.start[0]),
   }))
-  const overhang = getRoofShapeEaveOverhang(segment)
-  const x = Math.max(segment.width / 2, segment.width / 2 + overhang - GUTTER_EAVE_TUCK_INWARD)
-  const z = Math.max(segment.depth / 2, segment.depth / 2 + overhang - GUTTER_EAVE_TUCK_INWARD)
+  const { outerHalfW: x, outerHalfD: z } = getGutterEnvelope(segment)
   for (const side of getRoofShapeEaveSides(segment.roofType)) {
     const alongX = side.endsWith('Z')
     const sign = side.startsWith('+') ? 1 : -1

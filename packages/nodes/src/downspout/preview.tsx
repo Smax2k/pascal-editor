@@ -26,20 +26,7 @@ const DownspoutPreview = ({
   routing?: DownspoutRouting | null
   invalid?: boolean
 }) => {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(
-    () => buildDownspoutGeometry(node, routing),
-    [
-      node.length,
-      node.diameter,
-      node.standoff,
-      node.shape,
-      node.strapStyle,
-      node.strapSpacing,
-      node.terminal,
-      routing,
-    ],
-  )
+  const geometry = useMemo(() => buildDownspoutGeometry(node, routing), [node, routing])
 
   const material = useMemo(
     () =>

@@ -16,3 +16,5 @@ export {
 export { configureRobotExtents, type RobotStatedExtent } from './robot/host'
 export { robotExtent, robotLinkFrames } from './robot/kinematics'
 export { parseUrdf, type RobotDescription, type RobotJoint } from './robot/urdf'
+// Section views sample the very same triangle edges as the property line.
+export { buildDrapedPolyline } from './site/terrain-drape'

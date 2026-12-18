@@ -74,6 +74,7 @@ export function getLevelPresentationY(
 export function resolveLevelVisibility({
   levelMode,
   hideAbove,
+  hiddenLevelShadows = true,
   hasSelectedLevel,
   isSelected,
   index,
@@ -83,6 +84,7 @@ export function resolveLevelVisibility({
 }: {
   levelMode: 'stacked' | 'exploded' | 'solo' | 'manual'
   hideAbove: boolean
+  hiddenLevelShadows?: boolean
   hasSelectedLevel: boolean
   isSelected: boolean
   index: number
@@ -96,7 +98,8 @@ export function resolveLevelVisibility({
   const hidden =
     (levelMode === 'solo' && hasSelectedLevel && !isSelected) ||
     (hideAbove && selectedIndex !== undefined && index > selectedIndex)
-  const shadowOnly = hidden && selectedIndex !== undefined && index > selectedIndex
+  const shadowOnly =
+    hiddenLevelShadows && hidden && selectedIndex !== undefined && index > selectedIndex
   return { visible: shadowOnly || !hidden, shadowOnly }
 }
 
@@ -105,7 +108,11 @@ export function levelVisibilityKey(
   nodes: Record<string, AnyNode>,
   state: Pick<
     ReturnType<typeof useViewer.getState>,
-    'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
+    | 'levelMode'
+    | 'hideLevelsAboveSelection'
+    | 'hiddenLevelShadows'
+    | 'selection'
+    | 'levelsRevealing'
   >,
 ): string {
   const selected = state.selection.levelId ? nodes[state.selection.levelId] : undefined
@@ -114,6 +121,7 @@ export function levelVisibilityKey(
     const { visible, shadowOnly } = resolveLevelVisibility({
       levelMode: state.levelMode,
       hideAbove: state.hideLevelsAboveSelection,
+      hiddenLevelShadows: state.hiddenLevelShadows,
       hasSelectedLevel: Boolean(state.selection.levelId),
       isSelected: level.id === state.selection.levelId,
       index: level.level,

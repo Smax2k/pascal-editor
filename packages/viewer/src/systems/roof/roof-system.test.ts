@@ -41,6 +41,36 @@ describe('roof system gable geometry', () => {
     }
   })
 
+  test('a terrace without a heel spans its entire build-up with no 5 cm wall or hollow under the deck', () => {
+    const segment = RoofSegmentNode.parse({
+      roofType: 'flat',
+      pitch: 0,
+      width: 9.7,
+      depth: 3.7,
+      wallHeight: 0,
+      wallThickness: 0.3,
+      deckThickness: 0.225,
+      shingleThickness: 0.05,
+      overhang: 0,
+    })
+    const geometry = generateRoofSegmentGeometry(segment)
+    try {
+      geometry.computeBoundingBox()
+      expect(geometry.boundingBox!.min.y).toBeCloseTo(0, 6)
+      expect(geometry.boundingBox!.max.y).toBeCloseTo(0.275, 6)
+      expect(slotCentroids(geometry).has(4)).toBe(false)
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+      const hit = new THREE.Raycaster(
+        new THREE.Vector3(0.51, -1, 0.32),
+        new THREE.Vector3(0, 1, 0),
+      ).intersectObject(mesh)[0]
+      expect(hit?.point.y).toBeCloseTo(0, 6)
+      mesh.material.dispose()
+    } finally {
+      geometry.dispose()
+    }
+  })
+
   test('lifts the inner cutter with the shell so a flat zero-height roof stays hollow', () => {
     const segment = RoofSegmentNode.parse({
       roofType: 'flat',
@@ -136,6 +166,65 @@ describe('roof wall bands', () => {
 })
 
 describe('roof system shed geometry', () => {
+  for (const wallHeight of [0, 0.02, 0.06, 0.375]) {
+    test(`a shed with a ${wallHeight} m heel keeps its deck thickness and meets the wall on the pitch`, () => {
+      const segment = RoofSegmentNode.parse({
+        roofType: 'shed',
+        width: 10.3,
+        depth: 4,
+        pitch: 6,
+        wallThickness: 0.3,
+        wallHeight,
+        overhang: 0.1,
+        trim: { back: 0.15 },
+        fasciaHighEdge: false,
+        deckThickness: 0.126,
+        shingleThickness: 0.014,
+      })
+      const brushes = getRoofSegmentBrushes(segment, { fascia: true })
+      expect(brushes).not.toBeNull()
+      if (!brushes) return
+      const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
+      const pitch = THREE.MathUtils.degToRad(segment.pitch)
+      const underside = (z: number) => wallHeight + (segment.depth / 2 - z) * Math.tan(pitch)
+      const heights = (geometry: THREE.BufferGeometry, z: number) =>
+        new THREE.Raycaster(new THREE.Vector3(0.13, 2, z), new THREE.Vector3(0, -1, 0))
+          .intersectObject(new THREE.Mesh(geometry, material))
+          .map((hit) => hit.point.y)
+      try {
+        const { wallBrush, innerBrush, deckSlab, shinSlab } = brushes
+        // Just inside the high trim, mid-span, inside the wall and out over the eave.
+        for (const z of [-1.84, 0.216, 1.81, 2.1]) {
+          const bottom = underside(z)
+          const top = bottom + segment.deckThickness / Math.cos(pitch)
+          const deck = heights(deckSlab.geometry, z)
+          const cover = heights(shinSlab.geometry, z)
+          expect(deck.at(-1)).toBeCloseTo(bottom, 3)
+          expect(deck[0]).toBeCloseTo(top, 4)
+          // The subtraction brushes are deliberately widened by 2 mm in plan.
+          expect(cover.at(-1)).toBeCloseTo(top, 3)
+          expect(cover[0]).toBeCloseTo(top + segment.shingleThickness / Math.cos(pitch), 4)
+          if (z < 2) {
+            expect(heights(innerBrush.geometry, z)[0]).toBeCloseTo(bottom, 4)
+          }
+          const wall = heights(wallBrush.geometry, z)
+          if (bottom < 0) expect(wall).toHaveLength(0)
+          else {
+            expect(wall[0]).toBeCloseTo(bottom, 4)
+            expect(wall.at(-1)).toBeCloseTo(0, 4)
+          }
+        }
+      } finally {
+        material.dispose()
+        brushes.wallBrush.geometry.dispose()
+        brushes.innerBrush.geometry.dispose()
+        brushes.deckSlab.geometry.dispose()
+        brushes.shinSlab.geometry.dispose()
+        brushes.rakeBoards?.dispose()
+      }
+    })
+  }
+
   function inspectShedGeometry(segment: RoofSegmentNode) {
     const geometry = generateRoofSegmentGeometry(segment)
     const position = geometry.getAttribute('position')

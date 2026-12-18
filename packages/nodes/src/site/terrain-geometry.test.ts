@@ -16,6 +16,7 @@ import {
   skirtRing,
   terrainBlockBase,
   terrainFootprint,
+  terrainSurround,
   updateTerrainMesh,
   updateTerrainSkirt,
 } from './terrain-geometry'
@@ -30,6 +31,31 @@ function rampField(grade: number, cols = 5, rows = 5, spacing = 1): TerrainField
   }
   return { ...field, heights }
 }
+
+describe('terrainSurround', () => {
+  test('joins every edge sample to a closed, upward-facing ring below the horizon', () => {
+    const field = rampField(-0.11, 6, 4)
+    const { positions, indices } = terrainSurround(field)
+    const count = 2 * (field.cols + field.rows - 2)
+    expect(indices).toHaveLength(6 * count)
+    const vertices = new Set<string>()
+    for (let i = 0; i < positions.length; i += 6) {
+      const [x, y, z] = positions.slice(i, i + 3)
+      expect(y!).toBeCloseTo(heightAt(field, x!, z!), 6)
+      expect(positions[i + 4]!).toBeLessThan(terrainBlockBase(field) - 0.02)
+      vertices.add(`${x},${z}`)
+    }
+    expect(vertices.size).toBe(count)
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i]! * 3,
+        b = indices[i + 1]! * 3,
+        c = indices[i + 2]! * 3
+      const dx = (j: number) => positions[j]! - positions[a]!
+      const dz = (j: number) => positions[j + 2]! - positions[a + 2]!
+      expect(dz(b) * dx(c) - dx(b) * dz(c)).toBeGreaterThan(0)
+    }
+  })
+})
 
 describe('buildTerrainMesh', () => {
   test('emits one vertex per sample and two triangles per cell', () => {

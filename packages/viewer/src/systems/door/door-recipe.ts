@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   clampDoorOperationState,
   DEFAULT_WALL_THICKNESS,
+  DOOR_LEAF_GAP,
   type DoorNode,
   DoorNode as DoorNodeSchema,
   doorHandleStyle,
@@ -12,6 +13,7 @@ import {
   type OpeningCasingHost,
   resolveOpeningCasingHost,
   resolveOpeningFrameDepth,
+  slidingPanels,
   type WallNode,
 } from '@pascal-app/core'
 import { doorStyleLook, doorStylesOf, isLegacyDefaultDoorLook } from '@pascal-app/core/building'
@@ -817,8 +819,8 @@ function addLeafSegmentContent({
   archHeight?: number
   archOuterSide?: 'left' | 'right'
 }) {
-  leafWidth = Math.max(0.001, leafWidth - 0.006)
-  leafHeight = Math.max(0.001, leafHeight - 0.006)
+  leafWidth = Math.max(0.001, leafWidth - DOOR_LEAF_GAP)
+  leafHeight = Math.max(0.001, leafHeight - DOOR_LEAF_GAP)
   let pullFaceZ = leafDepth / 2
   const addLeafBox: typeof buildLeafBox = (material, w, h, d, x, y, z, geometry) => {
     if (geometry) {
@@ -1581,36 +1583,6 @@ function addDoorLeaf(
 // open/close keyframes for a baked animation clip.
 const SLIDING_ACTIVE_PANEL_NAME = 'door-sliding-active'
 
-function slidingPanels(
-  node: Pick<DoorNode, 'leafCount' | 'slideDirection' | 'slidingStyle'>,
-  width: number,
-) {
-  const count = Math.max(2, Math.min(4, node.leafCount ?? 2))
-  const sign = node.slideDirection === 'right' ? 1 : -1
-  const pitch = width / count
-  return Array.from({ length: count }, (_, index) => {
-    const front =
-      node.slidingStyle === 'bypass'
-        ? index % 2 === (count === 3 || sign < 0 ? 1 : 0)
-        : count === 4
-          ? index === 1 || index === 2
-          : count === 3
-            ? index === 1
-            : index === (sign < 0 ? 1 : 0)
-    const travel = front
-      ? (count === 4 && node.slidingStyle !== 'bypass' ? (index === 1 ? -1 : 1) : sign) *
-        (count === 2 ? width * 0.44 : pitch)
-      : 0
-    return {
-      index,
-      front,
-      travel,
-      x: count === 2 ? (index === 0 ? -1 : 1) * width * 0.23 : -width / 2 + pitch * (index + 0.5),
-      width: count === 2 ? width * 0.54 : pitch + 0.02,
-    }
-  })
-}
-
 function slidingPanelName(index: number, first: number) {
   return index === first ? SLIDING_ACTIVE_PANEL_NAME : `${SLIDING_ACTIVE_PANEL_NAME}-${index}`
 }
@@ -1655,8 +1627,8 @@ export function poseDoorMovingParts(
 
   switch (node.doorType) {
     case 'sliding': {
-      const panels = slidingPanels(node, insideWidth)
-      const first = panels.find((panel) => panel.front)!.index
+      const panels = slidingPanels(node)
+      const first = panels.findIndex((panel) => panel.travel !== 0)
       let posed = false
       for (const panel of panels) {
         const group = mesh.getObjectByName(slidingPanelName(panel.index, first))
@@ -2098,66 +2070,90 @@ function addBarnDoor(
 function addSlidingDoor(
   mesh: THREE.Mesh,
   {
+    node,
     insideWidth,
     leafHeight,
     leafCenterY,
     leafDepth,
     frameThickness,
     frameDepth,
-    slideDirection,
-    leafCount,
-    slidingStyle,
     doorHeight,
     handleHeight,
     segments,
     contentPadding,
   }: {
+    node: DoorNode
     insideWidth: number
     leafHeight: number
     leafCenterY: number
     leafDepth: number
     frameThickness: number
     frameDepth: number
-    slideDirection: DoorNode['slideDirection']
-    leafCount: DoorNode['leafCount']
-    slidingStyle: DoorNode['slidingStyle']
     doorHeight: number
     handleHeight: number
     segments: DoorNode['segments']
     contentPadding: DoorNode['contentPadding']
   },
 ) {
-  const panels = slidingPanels({ leafCount, slideDirection, slidingStyle }, insideWidth)
-  const first = panels.find((panel) => panel.front)!.index
+  const panels = slidingPanels(node, frameDepth)
+  const first = panels.findIndex((panel) => panel.travel !== 0)
   const handleY = handleHeight - doorHeight / 2
   currentDoorSlot = 'hardware'
-  addBox(
-    mesh,
-    hardwareMaterial,
-    insideWidth,
-    0.024,
-    Math.max(frameDepth * 0.32, 0.026),
-    0,
-    leafCenterY + leafHeight / 2 - Math.min(frameThickness * 0.35, 0.02),
-    0,
-  )
-  addBox(
-    mesh,
-    hardwareMaterial,
-    insideWidth,
-    0.018,
-    Math.max(frameDepth * 0.28, 0.022),
-    0,
-    -leafHeight / 2 + 0.04,
-    0,
-  )
+  if (node.slidingTracks) {
+    // Flush bottom runners at the sill, one directly below each sliding plane.
+    for (const z of new Set(panels.map((panel) => panel.z))) {
+      addBox(mesh, hardwareMaterial, insideWidth, 0.006, 0.008, 0, -doorHeight / 2 + 0.003, z)
+      addBox(
+        mesh,
+        hardwareMaterial,
+        insideWidth,
+        0.01,
+        0.008,
+        0,
+        leafCenterY + leafHeight / 2 - 0.005,
+        z,
+      )
+    }
+  } else {
+    addBox(
+      mesh,
+      hardwareMaterial,
+      insideWidth,
+      0.024,
+      Math.max(frameDepth * 0.32, 0.026),
+      0,
+      leafCenterY + leafHeight / 2 - Math.min(frameThickness * 0.35, 0.02),
+      0,
+    )
+    addBox(
+      mesh,
+      hardwareMaterial,
+      insideWidth,
+      0.018,
+      Math.max(frameDepth * 0.28, 0.022),
+      0,
+      -leafHeight / 2 + 0.04,
+      0,
+    )
+  }
   for (const panel of panels) {
     const group = new THREE.Group()
     group.name = slidingPanelName(panel.index, first)
     mesh.add(group)
-    const z = panel.front ? leafDepth / 2 + 0.016 : -leafDepth / 2 - 0.006
-    const hasPull = panel.front || slidingStyle === 'bypass'
-    const handleX = (slideDirection === 'left' ? 1 : -1) * (panel.width / 2 - 0.06)
+    // Keep the glazing beads and both recessed pulls inside one track.
+    const z = node.slidingTracks ? 0 : panel.z
+    if (node.slidingTracks) {
+      group.position.z = panel.z
+      group.scale.z = panel.depth / (leafDepth + 0.014)
+    }
+    const hasPull = panel.travel !== 0 || node.slidingStyle === 'bypass'
+    const pullSide =
+      node.slidingTracks && panel.travel
+        ? -Math.sign(panel.travel)
+        : node.slideDirection === 'left'
+          ? 1
+          : -1
+    const handleX = pullSide * ((panel.width + DOOR_LEAF_GAP) / 2 - 0.06)
     const addPanelBox = (
       material: THREE.Material,
       w: number,
@@ -2172,7 +2168,7 @@ function addSlidingDoor(
     const pullFaceZ = addLeafSegmentContent({
       addLeafBox: addPanelBox,
       ...(hasPull ? { flushPullAt: { x: handleX, y: handleY } } : {}),
-      leafWidth: panel.width,
+      leafWidth: panel.width + DOOR_LEAF_GAP,
       leafHeight,
       leafCenterX: 0,
       leafCenterY,
@@ -2680,7 +2676,6 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
       operationState: nodeOperationState = 0,
       leafCount = 1,
       slideDirection = 'left',
-      slidingStyle,
       garagePanelCount = 4,
     } = node
     const { segments, contentPadding } = isLegacyDefaultDoorLook({
@@ -2911,15 +2906,13 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
       })
     } else if (doorType === 'sliding') {
       addSlidingDoor(root as unknown as THREE.Mesh, {
+        node,
         insideWidth,
         leafHeight: leafH,
         leafCenterY,
         leafDepth,
         frameThickness,
         frameDepth,
-        slideDirection,
-        leafCount,
-        slidingStyle,
         doorHeight: height,
         handleHeight,
         segments,

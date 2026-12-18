@@ -21,6 +21,8 @@ test('old scenes and zero lights retain their opening size; other mechanisms ign
   const door = DoorNode.parse({})
   expect(door).not.toHaveProperty('sidelightLeft')
   expect(door).not.toHaveProperty('slidingStyle')
+  expect(door).not.toHaveProperty('slidingTracks')
+  expect(DoorNode.safeParse({ slidingTracks: 5 }).success).toBe(false)
   expect(getDoorOpeningSize(door)).toEqual({ width: 0.9, height: 2.1, leafOffsetX: 0 })
   expect(getDoorOpeningSize({ ...door, sidelightLeft: 0, transomHeight: 0 })).toEqual(
     getDoorOpeningSize(door),

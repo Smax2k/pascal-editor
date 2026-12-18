@@ -1,6 +1,7 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  clampDoorOperationState,
   computeSceneBoundsXZ,
   coveredBelowGradeFootprints,
   type DoorNode,
@@ -9,7 +10,9 @@ import {
   isOperationDoorType,
   nodeMechanism,
   nodeRegistry,
+  resolveHostedOpeningFrameDepth,
   sceneRegistry,
+  slidingPanels,
   terrainFieldOf,
   useInteractive,
   useScene,
@@ -309,6 +312,21 @@ function createDoorLeafColliderGeometry(root: THREE.Object3D, node: DoorNode) {
   const swingAngle = runtimeDoorState?.swingAngle ?? node.swingAngle
 
   root.updateWorldMatrix(true, false)
+
+  if (node.doorType === 'sliding' && !node.source) {
+    // Open sliders still have glass at the stacking end, and sometimes
+    // fixed panels at both ends. Only the gap between them is walkable.
+    const depth = resolveHostedOpeningFrameDepth(node, useScene.getState().nodes)
+    const t = clampDoorOperationState(operationState)
+    const panels = slidingPanels(node, depth).map((panel) => {
+      const box = createBoxColliderGeometry(panel.width, leafH, panel.depth)
+      box.translate(panel.x + panel.travel * t, leafCenterY, panel.z)
+      return box.applyMatrix4(root.matrixWorld)
+    })
+    const combined = mergeGeometries(panels, false)
+    for (const panel of panels) panel.dispose()
+    return combined
+  }
 
   if (node.doorType === 'garage-sectional' || node.doorType === 'garage-rollup') {
     const openAmount = getGarageVisibleOpeningRatio(node.doorType, operationState)

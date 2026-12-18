@@ -317,6 +317,7 @@ export {
   getDoorRenderOpenAmount,
   getGarageVisibleOpeningRatio,
   isOperationDoorType,
+  placementSwing,
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
 export { triangulatePlanPolygon } from './lib/earcut'
@@ -873,6 +874,7 @@ export {
   slabPolygonContextFromGeometry,
   snapSlabEdgeToWallBand,
 } from './lib/slab-polygon'
+export { DOOR_LEAF_GAP, slidingPanels } from './lib/sliding-door'
 export {
   deriveSlotId,
   isSlotMaterialName,
@@ -971,6 +973,7 @@ export {
   SITE_DATUM_Y,
   terrainSupportLift,
 } from './lib/terrain-support'
+export { levelLocalToWorldXZ } from './lib/terrain-support-query'
 export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
@@ -1027,6 +1030,7 @@ export {
   type ZoneQuantityReport,
   type ZoneQuantityValue,
   zoneNetFloorArea,
+  zoneNetFootprint,
 } from './lib/zone-quantities'
 export {
   getCatalogMaterialById,
@@ -1287,9 +1291,34 @@ export { authorStairOpeningPatches, planOwnedFloorOpenings } from './systems/own
 export {
   type AutoDownspoutPlacement,
   type AutomaticDownspoutInput,
+  affectedAutomaticDownspoutIds,
+  automaticDownspoutUpdates,
   planAutomaticDownspouts,
   resolveAutomaticDownspoutLength,
 } from './systems/roof/automatic-downspout'
+export {
+  computeDownspoutPath,
+  type DownspoutPath,
+  type DownspoutRouting,
+  effectiveWallJog,
+  routingForOutlet,
+} from './systems/roof/downspout-routing'
+export {
+  type GutterOutletPlacement,
+  resolveGutterOutletById,
+  resolveGutterOutlets,
+} from './systems/roof/outlet-lookup'
+export {
+  DOWNSPOUT_SPLASH,
+  downspoutPipeDims,
+  OUTLET_STUB_LENGTH,
+  OUTLET_WALL_THICKNESS,
+  type OutletDims,
+  type OutletShape,
+  outletDims,
+  outletShapeForProfile,
+  profileFloorMidZ,
+} from './systems/roof/rainwater-profile'
 export { resolveRoofElevation, resolveRoofWallTopElevation } from './systems/roof/roof-elevation'
 export { RoofElevationSystem } from './systems/roof/roof-elevation-system'
 export {

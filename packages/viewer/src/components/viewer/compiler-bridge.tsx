@@ -630,6 +630,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       if (
         state.levelMode !== previous.levelMode ||
         state.hideLevelsAboveSelection !== previous.hideLevelsAboveSelection ||
+        state.hiddenLevelShadows !== previous.hiddenLevelShadows ||
         state.selection.levelId !== previous.selection.levelId ||
         state.levelsRevealing !== previous.levelsRevealing
       ) {

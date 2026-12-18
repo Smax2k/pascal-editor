@@ -1,5 +1,6 @@
 import dedent from 'dedent'
 import { z } from 'zod'
+import { roofSegmentEaveProfile } from '../../lib/roof-eave'
 import { BaseNode, nodeType, objectId } from '../base'
 import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
@@ -142,9 +143,56 @@ function metadataRecord(metadata: unknown): Record<string, unknown> {
   return {}
 }
 
+/** On a boarded gable or a wall-abutting shed use the outer corner of the fascia, including
+ * the half wall and the horizontal projection of the along-slope overhang. */
+export function getGutterFasciaMount(segment: Partial<RoofSegmentNode>) {
+  const { roofType, width, depth, wallThickness, overhang, deckThickness, pitch, wallHeight } =
+    segment
+  if (
+    (roofType !== 'gable' &&
+      !(
+        roofType === 'shed' &&
+        segment.fasciaHighEdge === false &&
+        !segment.arc &&
+        !segment.shedFootprintPieces
+      )) ||
+    !segment.fascia ||
+    width == null ||
+    depth == null ||
+    wallThickness == null ||
+    overhang == null ||
+    deckThickness == null ||
+    pitch == null ||
+    wallHeight == null
+  )
+    return null
+  const eave = roofSegmentEaveProfile({
+    ...segment,
+    roofType,
+    width,
+    depth,
+    wallThickness,
+    overhang,
+    deckThickness,
+    pitch,
+  })
+  const [reach, top] = eave.fascia.corners[1]
+  return {
+    x:
+      width / 2 +
+      getRoofSegmentEndReach({ ...segment, width, depth, pitch, roofType }) +
+      eave.fascia.thickness,
+    z: depth / 2 + reach,
+    y: wallHeight + top - 0.02,
+    wallZ: depth / 2 + eave.wallOut,
+  }
+}
+
 export function computeGutterEaveY(
   segment: Pick<RoofSegmentNode, 'wallHeight' | 'overhang' | 'pitch' | 'roofType'>,
 ): number {
+  const mount = getGutterFasciaMount(segment)
+  if (mount) return mount.y
   const wallHeight = segment.wallHeight ?? 0
   if ((segment.roofType ?? 'gable') === 'flat') return wallHeight
   const pitchRad = ((segment.pitch ?? 0) * Math.PI) / 180
@@ -155,16 +203,15 @@ function getDefaultGutterSides(segment: RoofSegmentNode): GutterEaveSide[] {
   return getRoofShapeEaveSides(segment.roofType)
 }
 
-function getGutterEnvelope(segment: RoofSegmentNode) {
+export function getGutterEnvelope(segment: RoofSegmentNode) {
   const halfW = Math.max(0, segment.width) / 2
   const halfD = Math.max(0, segment.depth) / 2
   const overhang = Math.max(0, getRoofShapeEaveOverhang(segment))
+  const mount = getGutterFasciaMount(segment)
   // an eave gutter runs out to the rakes, as far as they reach
-  const outerHalfW = Math.max(
-    halfW,
-    halfW + getRoofSegmentEndReach(segment) - GUTTER_EAVE_TUCK_INWARD,
-  )
-  const outerHalfD = Math.max(halfD, halfD + overhang - GUTTER_EAVE_TUCK_INWARD)
+  const outerHalfW =
+    mount?.x ?? Math.max(halfW, halfW + getRoofSegmentEndReach(segment) - GUTTER_EAVE_TUCK_INWARD)
+  const outerHalfD = mount?.z ?? Math.max(halfD, halfD + overhang - GUTTER_EAVE_TUCK_INWARD)
   const trim = normalizeRoofSegmentTrim(segment)
   const minX = trim.left > 0 ? -halfW + trim.left : -outerHalfW
   const maxX = trim.right > 0 ? halfW - trim.right : outerHalfW

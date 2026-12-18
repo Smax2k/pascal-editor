@@ -92,6 +92,28 @@ function polygonSpans(geometry: FloorplanGeometry[]) {
 }
 
 describe('buildDoorFloorplan wall-local plane offset', () => {
+  for (const angle of [0, Math.PI]) {
+    test(`three tracks follow the frame after rotation ${angle}, even when open`, () => {
+      const spans = polygonSpans(
+        buildDoor({
+          doorType: 'sliding',
+          leafCount: 3,
+          slidingTracks: 3,
+          width: 3,
+          rotation: [0, angle, 0],
+          position: [2, 1.075, -0.0775],
+          frameDepth: 0.145,
+          frameThickness: 0.02,
+          operationState: 1,
+        }),
+      ).slice(-3)
+      const centers = spans.map(({ min, max }) => (min + max) / 2).sort((a, b) => a - b)
+      expect(centers[1]).toBeCloseTo(-0.0775 + Math.cos(angle) * 0.002, 6)
+      expect(centers[2]! - centers[1]!).toBeCloseTo(0.043, 6)
+      expect(centers[1]! - centers[0]!).toBeCloseTo(0.043, 6)
+    })
+  }
+
   test('a centred door keeps its footprint in the wall cutout', () => {
     const [footprint] = polygonSpans(buildDoor({ doorType: 'sliding' }))
     expect(footprint?.min).toBeCloseTo(-0.1, 9)

@@ -102,6 +102,24 @@ describe('structure primitives', () => {
       setZoneIntent(nodes, { zoneId, patch: { floor: { elevation: Number.NaN } } }),
     ).toThrow()
   })
+  test('a floor finish replaces the joint pattern; changing height alone keeps it', () => {
+    const { nodes, zoneId } = enclosed()
+    const painted = {
+      ...nodes,
+      [zoneId]: { ...nodes[zoneId], floor: { finish: 'wood', pattern: 'boards' } },
+    } as StructureNodes
+    const height = apply(
+      painted,
+      setZoneIntent(painted, { zoneId, patch: { floor: { elevation: 0.1 } } }),
+    )
+    expect(height[zoneId]).toMatchObject({ floor: { pattern: 'boards' } })
+    const next = apply(
+      height,
+      setZoneIntent(height, { zoneId, patch: { floor: { finish: 'stone' } } }),
+    )
+    expect((next[zoneId] as { floor: object }).floor).not.toHaveProperty('pattern')
+  })
+
   test('divide snaps endpoints, retains seed identity, shares plate; merge restores one zone', () => {
     const { nodes, zoneId } = enclosed()
     const split = divideZone(nodes, {

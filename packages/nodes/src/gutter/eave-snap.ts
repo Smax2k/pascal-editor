@@ -2,7 +2,7 @@ import {
   computeGutterEaveY,
   GUTTER_EAVE_TUCK_INWARD,
   GUTTER_EAVE_TUCK_UP,
-  getRoofShapeEaveOverhang,
+  getGutterEnvelope,
   getRoofShapeEaveSides,
   type RoofSegmentNode,
   type RoofType,
@@ -109,7 +109,7 @@ export function resolveEaveSnap(
 ): EaveSnap {
   const halfW = (segment.width ?? 0) / 2
   const halfD = (segment.depth ?? 0) / 2
-  const overhang = getRoofShapeEaveOverhang(segment)
+  const { outerHalfW, outerHalfD } = getGutterEnvelope(segment)
 
   // The slope keeps descending past the wall edge by the overhang
   // span; same drop on every eave (pitch is the segment-wide primary
@@ -130,7 +130,7 @@ export function resolveEaveSnap(
       return {
         eaveX: localX,
         eaveY,
-        eaveZ: Math.max(halfD, halfD + overhang - EAVE_TUCK_INWARD),
+        eaveZ: outerHalfD,
         rotation: 0,
         side,
       }
@@ -138,13 +138,13 @@ export function resolveEaveSnap(
       return {
         eaveX: localX,
         eaveY,
-        eaveZ: -Math.max(halfD, halfD + overhang - EAVE_TUCK_INWARD),
+        eaveZ: -outerHalfD,
         rotation: Math.PI,
         side,
       }
     case '+X':
       return {
-        eaveX: Math.max(halfW, halfW + overhang - EAVE_TUCK_INWARD),
+        eaveX: outerHalfW,
         eaveY,
         eaveZ: localZ,
         rotation: Math.PI / 2,
@@ -152,7 +152,7 @@ export function resolveEaveSnap(
       }
     case '-X':
       return {
-        eaveX: -Math.max(halfW, halfW + overhang - EAVE_TUCK_INWARD),
+        eaveX: -outerHalfW,
         eaveY,
         eaveZ: localZ,
         rotation: -Math.PI / 2,

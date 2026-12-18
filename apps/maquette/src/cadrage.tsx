@@ -1,11 +1,14 @@
+import { sceneRegistry, useScene } from '@pascal-app/core'
+import { getLevelPresentationY, useViewer } from '@pascal-app/viewer'
 import { OrbitControls } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { useEffect, useRef } from 'react'
-import { type PerspectiveCamera, Vector3 } from 'three'
+import { useLayoutEffect, useRef } from 'react'
+import { MOUSE, TOUCH, Vector3 } from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
 import type { Emprise } from './chargement'
+import { poseDe, type Vue, zonesLibres } from './pose'
 
-export type Vue = 'perspective' | 'dessus' | 'nord' | 'sud' | 'est' | 'ouest'
+export type { Vue } from './pose'
 
 export const VUES: { id: Vue; nom: string }[] = [
   { id: 'perspective', nom: '3/4' },
@@ -16,34 +19,19 @@ export const VUES: { id: Vue; nom: string }[] = [
   { id: 'ouest', nom: 'Ouest' },
 ]
 
-// Plan Pascal : x vers l'est, z vers le sud, y vers le haut.
-// La distance tient compte du champ de vision et du format de l'écran : en
-// portrait, c'est l'angle horizontal, étroit, qui borne le cadrage.
-function poseDe(vue: Vue, e: Emprise, fov: number, aspect: number, marge = 1) {
-  const cx = (e.min[0] + e.max[0]) / 2
-  const cz = (e.min[1] + e.max[1]) / 2
-  const lx = e.max[0] - e.min[0]
-  const lz = e.max[1] - e.min[1]
-  const rayon = 0.5 * Math.hypot(lx, lz, e.hauteur)
-  const vertical = (fov * Math.PI) / 180
-  const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * aspect)
-  const d = (rayon / Math.sin(Math.min(vertical, horizontal) / 2)) * 1.08 * marge
-  const cible = new Vector3(cx, e.hauteur * 0.42, cz)
-  const direction = {
-    perspective: new Vector3(-0.55, 0.5, 0.68),
-    dessus: new Vector3(0, 1, 0.0001),
-    sud: new Vector3(0, 0.12, 1),
-    nord: new Vector3(0, 0.12, -1),
-    est: new Vector3(1, 0.12, 0),
-    ouest: new Vector3(-1, 0.12, 0),
-  }[vue].normalize()
-  return { position: cible.clone().addScaledVector(direction, d), cible }
+function espace(width: number, height: number) {
+  const cadre = (s: string) => document.querySelector(s)?.getBoundingClientRect()
+  const haut = Math.max(cadre('.entete')?.bottom ?? 0, cadre('.cartouche-sol')?.bottom ?? 0)
+  const bas = Math.min(cadre('.vues')?.top ?? height, cadre('.aide')?.top ?? height)
+  const cotes = cadre('.cotes-facade')
+  const utile = cotes ? Math.max(100, width - cotes.width - 16) : width
+  return zonesLibres({ width: utile, height }, haut, bas, cadre('.niveaux'))
 }
 
 // ?camera=x,y,z,cx,cy,cz impose la première pose (captures de contrôle).
 function poseImposee() {
   const v = new URLSearchParams(location.search).get('camera')?.split(',').map(Number)
-  if (!v || v.length !== 6 || v.some((n) => !Number.isFinite(n))) return null
+  if (v?.length !== 6 || v.some((n) => !Number.isFinite(n))) return null
   return { position: new Vector3(v[0], v[1], v[2]), cible: new Vector3(v[3], v[4], v[5]) }
 }
 
@@ -52,11 +40,17 @@ export function Cadrage({
   vue,
   tour,
   actif,
+  interieur,
+  panneauOuvert,
+  onCadre,
 }: {
   emprise: Emprise
   vue: Vue
   tour: number
   actif: boolean
+  interieur: boolean
+  panneauOuvert: boolean
+  onCadre: (tour: number) => void
 }) {
   const controles = useRef<OrbitControlsImpl>(null)
   const { camera, invalidate, size } = useThree()
@@ -69,21 +63,64 @@ export function Cadrage({
   } | null>(null)
 
   // `tour` relance le cadrage même si la vue demandée n'a pas changé.
-  useEffect(() => {
-    const p = camera as PerspectiveCamera
-    const { position, cible } =
-      (tour === 0 ? poseImposee() : null) ??
-      poseDe(vue, emprise, p.fov ?? 50, size.width / size.height)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: le panneau change les rectangles mesurés dans espace().
+  useLayoutEffect(() => {
+    if (
+      !actif ||
+      size.width <= 0 ||
+      size.height <= 0 ||
+      (vue === 'perspective') !== 'isPerspectiveCamera' in camera
+    )
+      return
+    // Une rotation de l'écran peut imposer une nouvelle pose sans clic.
+    onCadre(-1)
+    const imposee = tour === 0 ? poseImposee() : null
+    const pose = poseDe(
+      vue,
+      emprise,
+      'fov' in camera ? camera.fov : 50,
+      size,
+      espace(size.width, size.height),
+      interieur,
+    )
+    if ('isOrthographicCamera' in camera && camera.isOrthographicCamera) {
+      camera.zoom = size.height / (2 * pose.demiHauteur)
+      camera.updateProjectionMatrix()
+    }
+    if (!imposee)
+      camera.setViewOffset(size.width, size.height, pose.x, pose.y, size.width, size.height)
+    const { position, cible } = imposee ?? pose
     const c = controles.current
     animation.current = {
       depart: camera.position.clone(),
       arrivee: position,
       cibleDepart: c ? c.target.clone() : cible.clone(),
       cibleArrivee: cible,
-      t: tour === 0 ? 1 : 0,
+      t:
+        tour === 0 ||
+        vue !== 'perspective' ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 1
+          : 0,
     }
     invalidate()
-  }, [vue, tour, emprise, camera, invalidate, size.width, size.height])
+    return () => {
+      animation.current = null
+      camera.clearViewOffset()
+    }
+  }, [
+    vue,
+    tour,
+    actif,
+    emprise,
+    interieur,
+    camera,
+    invalidate,
+    size.width,
+    size.height,
+    panneauOuvert,
+    onCadre,
+  ])
 
   useFrame((_, delta) => {
     const a = animation.current
@@ -94,7 +131,21 @@ export function Cadrage({
     camera.position.lerpVectors(a.depart, a.arrivee, k)
     c.target.lerpVectors(a.cibleDepart, a.cibleArrivee, k)
     c.update()
-    if (a.t >= 1) animation.current = null
+    if (a.t >= 1) {
+      // En vue éclatée, le déplacement des niveaux peut finir après celui
+      // de la caméra. La vue est prête quand les deux ont atteint leur but.
+      const { nodes } = useScene.getState()
+      const { levelMode } = useViewer.getState()
+      for (const id of sceneRegistry.byType.level ?? []) {
+        const obj = sceneRegistry.nodes.get(id)
+        if (obj && Math.abs(obj.position.y - getLevelPresentationY(id, nodes, levelMode)) > 0.001) {
+          invalidate()
+          return
+        }
+      }
+      animation.current = null
+      onCadre(tour)
+    }
     invalidate()
   })
 
@@ -103,10 +154,20 @@ export function Cadrage({
       ref={controles as never}
       enabled={actif}
       enableDamping
+      enableRotate={vue === 'perspective'}
+      mouseButtons={{
+        LEFT: vue === 'perspective' ? MOUSE.ROTATE : MOUSE.PAN,
+        MIDDLE: MOUSE.DOLLY,
+        RIGHT: MOUSE.PAN,
+      }}
+      touches={{ ONE: vue === 'perspective' ? TOUCH.ROTATE : TOUCH.PAN, TWO: TOUCH.DOLLY_PAN }}
       makeDefault
-      maxPolarAngle={Math.PI * 0.495}
+      maxPolarAngle={Math.PI * 0.5}
       minDistance={1.5}
-      maxDistance={120}
+      maxDistance={Math.max(
+        120,
+        10 * Math.hypot(emprise.max[0] - emprise.min[0], emprise.max[1] - emprise.min[1]),
+      )}
     />
   )
 }

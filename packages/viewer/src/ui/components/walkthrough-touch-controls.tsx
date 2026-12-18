@@ -1,7 +1,7 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { useWalkthroughInputLifecycle } from '../../hooks/use-walkthrough-input-lifecycle'
 import { createWalkthroughInput, onWalkthroughInputClear } from '../../lib/walkthrough-input'
 import { useFirstPersonHud } from '../../store/use-first-person-hud'
@@ -9,7 +9,11 @@ import useViewer from '../../store/use-viewer'
 import { cn } from '../lib/cn'
 import { createWalkthroughTouchGestures, STICK_RADIUS } from '../lib/walkthrough-touch'
 
-export type WalkthroughTouchControlsProps = { className?: string }
+export type WalkthroughTouchControlsProps = {
+  className?: string
+  /** Optional host actions in place of the standard buttons. Keep the two gesture surfaces. */
+  children?: ReactNode
+}
 
 /** Mount outside the canvas. The host chooses touch mode before entering walkthrough. */
 export function WalkthroughTouchControls(props: WalkthroughTouchControlsProps) {
@@ -19,7 +23,7 @@ export function WalkthroughTouchControls(props: WalkthroughTouchControlsProps) {
   return active ? <TouchSession {...props} /> : null
 }
 
-function TouchSession({ className }: WalkthroughTouchControlsProps) {
+function TouchSession({ className, children }: WalkthroughTouchControlsProps) {
   const i18n = usePascalI18n()
   const target = useFirstPersonHud((state) => state.interact)
   const shuttersInView = useFirstPersonHud((state) => state.shuttersInView)
@@ -70,6 +74,7 @@ function TouchSession({ className }: WalkthroughTouchControlsProps) {
       />
       <div
         className="pointer-events-none fixed rounded-full border border-border bg-background/40 backdrop-blur"
+        data-walkthrough-joystick=""
         ref={stickRef}
         style={{ display: 'none', width: STICK_RADIUS * 2, height: STICK_RADIUS * 2 }}
       >
@@ -78,64 +83,68 @@ function TouchSession({ className }: WalkthroughTouchControlsProps) {
           ref={knobRef}
         />
       </div>
-      <div className="pointer-events-none absolute right-[max(1.5rem,env(safe-area-inset-right))] bottom-[max(1.5rem,env(safe-area-inset-bottom))] flex max-w-[calc(100%-3rem)] flex-wrap justify-end gap-3">
-        {shuttersInView && (
+      {children ?? (
+        <>
+          <div className="pointer-events-none absolute right-[max(1.5rem,env(safe-area-inset-right))] bottom-[max(1.5rem,env(safe-area-inset-bottom))] flex max-w-[calc(100%-3rem)] flex-wrap justify-end gap-3">
+            {shuttersInView && (
+              <button
+                className={buttonClass}
+                data-walkthrough-shutters=""
+                onPointerDown={(event) => {
+                  if (gestures.buttonDown(event)) input.requestShutters()
+                }}
+                type="button"
+              >
+                {i18n._({ id: 'viewer.walkthrough.shutters', message: 'Shutters' })}
+              </button>
+            )}
+            {canClose && (
+              <button
+                className={buttonClass}
+                onPointerDown={(event) => {
+                  if (gestures.buttonDown(event)) input.requestClose()
+                }}
+                type="button"
+              >
+                {i18n._({ id: 'viewer.walkthroughTouch.close', message: 'Close' })}
+              </button>
+            )}
+            <button className={buttonClass} onPointerDown={gestures.crouchDown} type="button">
+              {i18n._({ id: 'viewer.walkthroughTouch.crouch', message: 'Crouch' })}
+            </button>
+            <button
+              className={buttonClass}
+              onPointerDown={(event) => {
+                if (gestures.buttonDown(event)) input.requestJump()
+              }}
+              type="button"
+            >
+              {i18n._({ id: 'viewer.walkthroughTouch.jump', message: 'Jump' })}
+            </button>
+            <button
+              className={buttonClass}
+              disabled={!target}
+              onPointerDown={(event) => {
+                if (target && gestures.buttonDown(event)) input.requestInteract()
+              }}
+              type="button"
+            >
+              {i18n._({ id: 'viewer.walkthroughTouch.interact', message: 'Interact' })}
+            </button>
+          </div>
           <button
-            className={buttonClass}
-            data-walkthrough-shutters=""
-            onPointerDown={(event) => {
-              if (gestures.buttonDown(event)) input.requestShutters()
-            }}
+            className={cn(
+              buttonClass,
+              'absolute top-[max(1.5rem,env(safe-area-inset-top))] right-[max(1.5rem,env(safe-area-inset-right))]',
+            )}
+            onClick={gestures.exit}
+            onPointerDown={gestures.buttonDown}
             type="button"
           >
-            {i18n._({ id: 'viewer.walkthrough.shutters', message: 'Shutters' })}
+            {i18n._({ id: 'viewer.walkthroughTouch.exit', message: 'Exit' })}
           </button>
-        )}
-        {canClose && (
-          <button
-            className={buttonClass}
-            onPointerDown={(event) => {
-              if (gestures.buttonDown(event)) input.requestClose()
-            }}
-            type="button"
-          >
-            {i18n._({ id: 'viewer.walkthroughTouch.close', message: 'Close' })}
-          </button>
-        )}
-        <button className={buttonClass} onPointerDown={gestures.crouchDown} type="button">
-          {i18n._({ id: 'viewer.walkthroughTouch.crouch', message: 'Crouch' })}
-        </button>
-        <button
-          className={buttonClass}
-          onPointerDown={(event) => {
-            if (gestures.buttonDown(event)) input.requestJump()
-          }}
-          type="button"
-        >
-          {i18n._({ id: 'viewer.walkthroughTouch.jump', message: 'Jump' })}
-        </button>
-        <button
-          className={buttonClass}
-          disabled={!target}
-          onPointerDown={(event) => {
-            if (target && gestures.buttonDown(event)) input.requestInteract()
-          }}
-          type="button"
-        >
-          {i18n._({ id: 'viewer.walkthroughTouch.interact', message: 'Interact' })}
-        </button>
-      </div>
-      <button
-        className={cn(
-          buttonClass,
-          'absolute top-[max(1.5rem,env(safe-area-inset-top))] right-[max(1.5rem,env(safe-area-inset-right))]',
-        )}
-        onClick={gestures.exit}
-        onPointerDown={gestures.buttonDown}
-        type="button"
-      >
-        {i18n._({ id: 'viewer.walkthroughTouch.exit', message: 'Exit' })}
-      </button>
+        </>
+      )}
     </div>
   )
 }

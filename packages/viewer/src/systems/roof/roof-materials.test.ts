@@ -5,18 +5,23 @@ import {
   BuildingNode,
   LevelNode,
   RoofNode,
+  RoofSegmentNode,
+  SceneMaterial,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import type * as THREE from 'three'
+import { resolveMaterialRef } from '../../lib/materials'
+import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import {
   getRoofMaterialArray,
   levelWallCladdingRef,
   levelWallFaceRef,
   useLevelWallRefs,
 } from './roof-materials'
+import { roofMaterialSlots } from './roof-slot-descriptors'
 
 // A roof on its building's roof level stands on the storey below: its gables are clad like that
 // storey's walls, not the bare drywall default.
@@ -132,6 +137,46 @@ describe('the heel band', () => {
     expect(slots[6]).toBe(slots[0])
     // the heel band is what an unpainted roof draws for the stucco walls below
     expect(slots[4]).toBe(slotsOf(savedRoof(), nodes)[0])
+  })
+
+  test('the heel inherits scene paint from the wall registry after its own paint, before cladding', () => {
+    const { nodes } = house('level_g')
+    const wall = nodes.wall_g as WallNode
+    const ref = 'scene:mat_exterior'
+    const painted = { ...nodes, wall_g: { ...wall, slots: { b: ref } } as AnyNode }
+    const roof = savedRoof({ topMaterialPreset: '#717c82' })
+    const face = levelWallFaceRef(painted, roof)
+    const cladding = levelWallCladdingRef(painted, roof)
+    expect(face).toBe(ref)
+    const registry = (color: string) => ({
+      mat_exterior: SceneMaterial.parse({
+        id: 'mat_exterior',
+        name: 'Render',
+        material: { properties: { color, roughness: 0.62 } },
+      }),
+    })
+    const materials = registry('#e9e2d4')
+    const slots = (node: RoofNode, paints = materials) =>
+      getRoofMaterialArray(node, 'rendered', true, 'clay', undefined, cladding, paints, face)!
+    const inherited = slots(roof)
+    expect(inherited[4]).toBe(resolveMaterialRef(ref, materials))
+    expect((inherited[4] as THREE.MeshStandardMaterial).color.getHexString()).toBe('e9e2d4')
+    expect((inherited[3] as THREE.MeshStandardMaterial).color.getHexString()).toBe('717c82')
+    expect(inherited[5]).toBe(inherited[0])
+    expect(inherited[6]).toBe(inherited[0])
+    const other = registry('#221144')
+    expect(slots(roof, other)[4]).toBe(resolveMaterialRef(ref, other))
+    expect(slotsOf(roof, painted)[4]).toBe(inherited[0])
+    const red = { properties: { color: '#aa2222' } }
+    const explicit = savedRoof({ heelMaterial: red })
+    expect((slots(explicit)[4] as THREE.MeshStandardMaterial).color.getHexString()).toBe('aa2222')
+    const segment = RoofSegmentNode.parse({ roofType: 'shed' })
+    const heel = (parent: RoofNode) =>
+      materialForGeometrySlot(roofMaterialSlots(segment, parent, cladding, face)[4]!, 'front', {
+        materials,
+      })
+    expect(heel(roof)).toBe(inherited[4])
+    expect(heel(explicit)).toBe(slots(explicit)[4])
   })
 
   test('keeps its own material when the gables are painted, and the gables keep theirs', () => {

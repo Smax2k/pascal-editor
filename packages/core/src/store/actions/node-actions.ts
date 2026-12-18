@@ -36,8 +36,9 @@ import type { Collection, CollectionId } from '../../schema/collections'
 import { Provenance } from '../../schema/provenance'
 import { pruneChangedPortLinks, removeDeletedPortLinks } from '../../services/port-links'
 import {
+  affectedAutomaticDownspoutIds,
+  automaticDownspoutUpdates,
   planAutomaticDownspouts,
-  resolveAutomaticDownspoutLength,
 } from '../../systems/roof/automatic-downspout'
 import { constrainWallCurveOffsetToAvoidIntersections } from '../../systems/wall/wall-curve'
 import {
@@ -128,6 +129,11 @@ const DEFAULT_RIDGE_VENT_REFRESH_FIELDS = new Set<string>([
 ])
 
 const DEFAULT_GUTTER_REFRESH_FIELDS = new Set<string>([
+  'deckThickness',
+  'eaveCut',
+  'fascia',
+  'fasciaDepth',
+  'fasciaHighEdge',
   'metadata',
   'position',
   'rotation',
@@ -709,6 +715,8 @@ function refreshDefaultRidgeVentsForSegment(
     isDefaultRidgeVentNode(nextNodes[childId], segment.id),
   )
   const defaultIdSet = new Set(defaultIds)
+  const previous =
+    segment.roofType === 'gable' && defaultIds.length === 1 ? nextNodes[defaultIds[0]!] : undefined
   for (const id of defaultIds) {
     delete nextNodes[id]
   }
@@ -717,6 +725,18 @@ function refreshDefaultRidgeVentsForSegment(
   for (const vent of nextVents) {
     nextNodes[vent.id as AnyNodeId] = {
       ...vent,
+      // A gable changes its span and seat, not the section or finish the
+      // designer specified for its one continuous ridge.
+      ...(previous?.type === 'ridge-vent'
+        ? {
+            width: previous.width,
+            height: previous.height,
+            style: previous.style,
+            endCaps: previous.endCaps,
+            material: previous.material,
+            materialPreset: previous.materialPreset,
+          }
+        : {}),
       parentId: segment.id,
     } as AnyNode
   }
@@ -732,8 +752,47 @@ function refreshDefaultRidgeVentsForSegment(
   return nextVents.map((vent) => vent.id as AnyNodeId)
 }
 
+// Wait until the whole batch has been attached: a clone or import may
+// already supply its own finished ridge later in the same list.
+function addMissingRidgeVents(
+  nodes: Record<AnyNodeId, AnyNode>,
+  created: readonly NodeCreateOp[],
+  dirtyIds: Set<AnyNodeId>,
+) {
+  for (const { node } of created) {
+    if (node.type !== 'roof-segment' || node.metadata?.autoRidgeVent !== true) continue
+    const segment = nodes[node.id]
+    if (
+      segment?.type !== 'roof-segment' ||
+      segment.children?.some((child) => nodes[child as AnyNodeId]?.type === 'ridge-vent')
+    )
+      continue
+    for (const id of refreshDefaultRidgeVentsForSegment(nodes, segment)) dirtyIds.add(id)
+  }
+}
+
 export function shouldRefreshDefaultGutters(data: Partial<AnyNode>) {
   return Object.keys(data).some((key) => DEFAULT_GUTTER_REFRESH_FIELDS.has(key))
+}
+
+// Resolve after all parent moves, gutter regeneration and deletions. A
+// headless edit has no renderer and must commit the same graph as the editor.
+function refreshAutomaticDownspouts(
+  previous: Record<AnyNodeId, AnyNode>,
+  nodes: Record<AnyNodeId, AnyNode>,
+  dirtyIds: Set<AnyNodeId>,
+) {
+  const affected = affectedAutomaticDownspoutIds(
+    nodes,
+    previous,
+    changedNodeKeys(previous, nodes) as Iterable<AnyNodeId>,
+  )
+  for (const { id, data } of automaticDownspoutUpdates(nodes, affected)) {
+    const pipe = nodes[id]
+    if (pipe?.type !== 'downspout') continue
+    nodes[id] = { ...pipe, ...data }
+    dirtyIds.add(id)
+  }
 }
 
 function getLeanToGutterExclusions(
@@ -974,7 +1033,7 @@ function refreshDefaultDownspoutsForRoof(
     const outlet = {
       id: outletId,
       offset: placement.offset,
-      diameter: 0.07,
+      diameter: outlets[outletIndex]?.diameter ?? 0.07,
       generatedBy: 'default-downspout' as const,
     }
     if (outletIndex >= 0) outlets[outletIndex] = { ...outlets[outletIndex]!, ...outlet }
@@ -982,14 +1041,12 @@ function refreshDefaultDownspoutsForRoof(
     outletsByGutter.set(gutter.id, outlets)
     retainedOutletIds.add(outletId)
 
-    const length = resolveAutomaticDownspoutLength(nextNodes, segment, gutter, placement.offset)
     const downspout = existing
       ? ({
           ...existing,
           parentId: segment.id,
           gutterId: gutter.id,
           outletId,
-          length: existing.lengthMode === 'manual' ? existing.length : length,
           lengthMode: existing.lengthMode === 'manual' ? 'manual' : 'to-ground',
         } as DownspoutNode)
       : DownspoutNodeSchema.parse({
@@ -997,7 +1054,6 @@ function refreshDefaultDownspoutsForRoof(
           parentId: segment.id,
           gutterId: gutter.id,
           outletId,
-          length,
           lengthMode: 'to-ground',
           diameter: outlet.diameter,
           metadata: defaultDownspoutMetadata(),
@@ -1269,6 +1325,7 @@ const createNodesActionImpl = (
       }
     }
 
+    addMissingRidgeVents(nextNodes, ops, extraNodesToMarkDirty)
     const refreshedRoofIds = new Set<AnyNodeId>()
     for (const { node } of ops) {
       const created = nextNodes[node.id as AnyNodeId]
@@ -1283,6 +1340,7 @@ const createNodesActionImpl = (
       extraNodesToMarkDirty,
       extraNodesToClearDirty,
     )
+    refreshAutomaticDownspouts(state.nodes, nextNodes, extraNodesToMarkDirty)
 
     addActiveSceneCommitNodeIds([...extraNodesToMarkDirty, ...extraNodesToClearDirty])
 
@@ -1433,10 +1491,12 @@ const applyNodeChangesActionImpl = (
           nodesToMarkDirty.add(ventId)
         }
       }
-      const currentSegment = nextNodes[id]
-      if (currentSegment?.type === 'roof-segment' && shouldRefreshDefaultGutters(data)) {
-        if (currentSegment.parentId) roofsToRefresh.add(currentSegment.parentId as AnyNodeId)
-      }
+      if (
+        updatedNode.type === 'roof-segment' &&
+        updatedNode.parentId &&
+        shouldRefreshDefaultGutters(data)
+      )
+        roofsToRefresh.add(updatedNode.parentId as AnyNodeId)
       nodesToMarkDirty.add(id)
     }
 
@@ -1532,7 +1592,9 @@ const applyNodeChangesActionImpl = (
       updateOps.map((u) => u.id),
     ))
       nodesToMarkDirty.add(id as AnyNodeId)
+    addMissingRidgeVents(nextNodes, createOps, nodesToMarkDirty)
     refreshDefaultGuttersForRoofIds(nextNodes, roofsToRefresh, nodesToMarkDirty, nodesToClearDirty)
+    refreshAutomaticDownspouts(state.nodes, nextNodes, nodesToMarkDirty)
 
     addActiveSceneCommitNodeIds([
       ...allIdsToDelete,
@@ -1653,10 +1715,12 @@ const updateNodesActionImpl = (
           extraNodesToUpdate.add(ventId)
         }
       }
-      const currentSegment = nextNodes[id]
-      if (currentSegment?.type === 'roof-segment' && shouldRefreshDefaultGutters(data)) {
-        if (currentSegment.parentId) roofsToRefresh.add(currentSegment.parentId as AnyNodeId)
-      }
+      if (
+        updatedNode.type === 'roof-segment' &&
+        updatedNode.parentId &&
+        shouldRefreshDefaultGutters(data)
+      )
+        roofsToRefresh.add(updatedNode.parentId as AnyNodeId)
     }
 
     refreshDefaultGuttersForRoofIds(
@@ -1665,6 +1729,7 @@ const updateNodesActionImpl = (
       extraNodesToUpdate,
       extraNodesToDelete,
     )
+    refreshAutomaticDownspouts(state.nodes, nextNodes, extraNodesToUpdate)
 
     for (const id of pruneChangedPortLinks(
       nextNodes,
@@ -2023,6 +2088,7 @@ export function planNodeDeletion(
   }
 
   for (const id of removeDeletedPortLinks(nextNodes, allIds)) nodesToMarkDirty.add(id as AnyNodeId)
+  refreshAutomaticDownspouts(scene.nodes, nextNodes, nodesToMarkDirty)
   return {
     nodes: nextNodes,
     rootNodeIds: nextRootIds,

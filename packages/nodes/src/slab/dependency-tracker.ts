@@ -51,6 +51,8 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
             node.end,
             node.thickness,
             node.justification,
+            node.frontSide,
+            node.backSide,
             node.curveOffset,
             node.supportSlabId,
             node.supportOffset,
@@ -72,6 +74,7 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
               node.support,
               node.plateRole,
               node.fillToTerrain,
+              node.terrainSkirt,
               node.floorHeight,
               node.foundation,
               node.boundary,
@@ -79,7 +82,23 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
               node.slots,
             ]
           : node.type === 'door' || node.type === 'window'
-            ? [node.id, node.parentId, node.position, node.width, node.height, node.verticalAnchor]
+            ? [
+                node.id,
+                node.parentId,
+                node.position,
+                node.width,
+                node.height,
+                node.verticalAnchor,
+                ...(node.type === 'door'
+                  ? [
+                      node.frameDepth,
+                      node.doorType,
+                      node.openingKind,
+                      node.slidingTracks,
+                      !!node.source,
+                    ]
+                  : []),
+              ]
             : node.type === 'zone'
               ? [
                   node.id,

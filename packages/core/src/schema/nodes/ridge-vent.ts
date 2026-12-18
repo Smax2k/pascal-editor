@@ -250,7 +250,7 @@ export function createDefaultRidgeVentsForSegment(segment: RoofSegmentNode): Rid
         position: [(line.start[0] + line.end[0]) / 2, 0, (line.start[1] + line.end[1]) / 2],
         rotation: getLineYaw(line.start, line.end),
         length,
-        style: 'shingled',
+        style: segment.roofType === 'gable' ? 'standard' : 'shingled',
         metadata: { generatedBy: DEFAULT_RIDGE_VENT_GENERATOR },
       })
     })

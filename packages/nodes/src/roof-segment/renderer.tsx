@@ -24,6 +24,7 @@ import { syncGlazedRoofShadow } from '../roof/glazed-geometry'
 import { createGlazedRoofMaterials } from '../roof/glazed-materials'
 import { getRoofDebugMaterials, getRoofMaterials } from '../roof/roof-materials'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
+import { courseMaterial } from './covering'
 
 export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNode }) => {
   const node = useLiveNode(storedNode)
@@ -34,12 +35,6 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
   useRegistry(node.id, 'roof-segment', ref)
   // A segment mounted after its roof (one dropping into an assembling roof)
   // still gets its own build: the roof system dropped its mark while it was unmounted.
-  useLayoutEffect(() => {
-    useScene.getState().markDirty(node.id)
-  }, [node.id])
-  // The renderer loads lazily, so the scene-load dirty mark can be consumed
-  // before this mesh registers. A painted segment is built only from its own
-  // mesh (the merged shell skips it), so it would keep its empty placeholder.
   useLayoutEffect(() => {
     useScene.getState().markDirty(node.id)
   }, [node.id])
@@ -145,11 +140,25 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
     [glazingMaterials],
   )
 
+  const covering = (node.metadata as { covering?: unknown } | undefined)?.covering
+  const courses = useMemo(() => {
+    if (!textures || shading !== 'rendered' || !customMaterial?.[3]) return null
+    // Standing seams follow local Z on both slopes. A shed has no mirrored
+    // courses about a ridge, so don't apply the gable's slate/tile layout.
+    if (node.roofType !== 'gable' && !(node.roofType === 'shed' && covering === 'standing-seam'))
+      return null
+    return courseMaterial(customMaterial[3], covering)
+  }, [customMaterial, covering, node.roofType, textures, shading])
+  useEffect(() => () => courses?.dispose(), [courses])
+  const painted = useMemo(
+    () => (courses ? customMaterial?.map((m, i) => (i === 3 ? courses : m)) : customMaterial),
+    [courses, customMaterial],
+  )
   const material =
     glazingMaterials?.visible ??
     (debugColors
       ? getRoofDebugMaterials(shading)
-      : customMaterial || getRoofMaterials(shading, textures, colorPreset))
+      : painted || getRoofMaterials(shading, textures, colorPreset))
 
   useLayoutEffect(() => {
     if (glazed && ref.current) syncGlazedRoofShadow(ref.current, material)

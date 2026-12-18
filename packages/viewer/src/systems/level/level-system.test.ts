@@ -93,6 +93,7 @@ afterEach(() => {
   useViewer.setState({
     levelMode: previousViewerState.levelMode,
     hideLevelsAboveSelection: false,
+    hiddenLevelShadows: previousViewerState.hiddenLevelShadows,
     levelsRevealing: [],
     selection: previousViewerState.selection,
   })
@@ -149,6 +150,21 @@ describe('updateLevelPresentation', () => {
 })
 
 describe("the editor's level display", () => {
+  test('a cutaway without overhead shadows drops only the hidden levels, then restores them', async () => {
+    const { levels, objects } = setupLevels([0, 0, 0])
+    setLevelMode('stacked', levels[1]!.id)
+    useViewer.setState({ hideLevelsAboveSelection: true })
+    await updateLevelPresentation(1 / 12)
+    expect(objects[2]!.layers.isEnabled(0)).toBe(false)
+    useViewer.setState({ hiddenLevelShadows: false })
+    await updateLevelPresentation(1 / 12)
+    expect(objects.map((object) => object.visible)).toEqual([true, true, false])
+    expect(objects[2]!.layers.isEnabled(0)).toBe(true)
+    useViewer.setState({ hideLevelsAboveSelection: false })
+    await updateLevelPresentation(1 / 12)
+    expect(objects.every((object) => object.visible && object.layers.isEnabled(0))).toBe(true)
+  })
+
   test('stacked, hiding every level above the selected one', async () => {
     const { levels, objects } = setupLevels([0, 0, 0])
     setLevelMode('stacked', levels[1]!.id)

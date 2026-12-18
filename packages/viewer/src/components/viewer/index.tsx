@@ -362,8 +362,8 @@ export function SceneReadyTracker({
       (!capReached || telemetryRef.current !== undefined) &&
       (!hasCommittedSceneRoot() ||
         hasPendingSceneBuildWork() ||
-        scenePendingWork.size > 0 ||
-        (telemetryRef.current !== undefined && hasPendingRoofMerges()))
+        hasQueuedSceneBuilds() ||
+        getPendingStairMergeCount() > 0)
     // Queued treatment is finite work, unlike a dirty mark with no mounted consumer.
     // Large levels can legitimately outlast the dirty-node readiness timeout.
     if (scenePendingWork.size > 0 || (!capReached && pending)) {
@@ -497,6 +497,8 @@ interface ViewerProps {
    * `?disable=postFx` diagnostic URL flag, but host-controlled.
    */
   disablePostFx?: boolean
+  /** Preserve a host's off-axis camera projection. Uses MSAA without temporal jitter or screen-space AO. */
+  stableProjection?: boolean
   /** Keep the mounted renderer/context warm without advancing scene frames. */
   renderPaused?: boolean
   /**
@@ -541,6 +543,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     sceneReadyMaxWaitMs,
     maxFps = 50,
     disablePostFx = false,
+    stableProjection = false,
     renderPaused = false,
     renderMode = 'continuous',
     immersive,
@@ -721,6 +724,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         onRendererFailed={(cause) => {
           console.error('[viewer] WebGPURenderer init failed', cause)
           setRendererInitFailed(true)
+          onRenderError?.(cause)
         }}
         onRendererReady={onRendererReady}
         paused={renderPaused}
@@ -759,6 +763,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
             <ViewerScene
               daylight={daylight}
               disablePostFx={disablePostFx}
+              stableProjection={stableProjection}
               hoverStyles={hoverStyles}
               renderErrorHandlers={[onRenderError]}
               maxFps={maxFps}
@@ -783,6 +788,7 @@ function ViewerScene({
   children,
   daylight,
   disablePostFx,
+  stableProjection,
   hoverStyles,
   immersiveXR = false,
   renderErrorHandlers,
@@ -800,6 +806,7 @@ function ViewerScene({
   /** Built-in daylight for the colored appearance (off for canonical renders). */
   daylight: boolean
   disablePostFx: boolean
+  stableProjection?: boolean
   hoverStyles: HoverStyles
   immersiveXR?: boolean
   renderErrorHandlers: (((cause: unknown) => void) | undefined)[]
@@ -853,7 +860,14 @@ function ViewerScene({
         {daylight && colored && <DaylightAtmosphere />}
         <Lights />
         {SceneWrapper ? <SceneWrapper>{spatialScene}</SceneWrapper> : spatialScene}
-        {!immersiveXR && <PostProcessing disablePostFx={disablePostFx} hoverStyles={hoverStyles} />}
+        {!immersiveXR && (
+          <PostProcessing
+            disablePostFx={disablePostFx}
+            stableProjection={stableProjection}
+            hoverStyles={hoverStyles}
+            onRenderError={composeRenderErrorHandlers(...renderErrorHandlers)}
+          />
+        )}
         {selectionManager === 'default' && <SelectionManager />}
         {(perf || PERF_OVERLAY_ENABLED) && <PerfMonitor />}
         {(perf || PERF_OVERLAY_ENABLED) && <PerfActionSettleSystem />}

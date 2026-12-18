@@ -2,6 +2,7 @@ import {
   getBarrelRoofFaces,
   getConicalRoofCoverage,
   getGlazedRoofFaces,
+  getPitchedCoverY,
   getRoofModuleFaces,
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
@@ -26,6 +27,12 @@ export function getSurfaceY(lx: number, lz: number, seg: RoofSegmentNode): numbe
 }
 
 export function getRoofTopSurfaceY(lx: number, lz: number, seg: RoofSegmentNode): number {
+  if (
+    (seg.roofType === 'gable' ||
+      (seg.roofType === 'shed' && !seg.arc && !seg.shedFootprintPieces)) &&
+    !isGlazedRoofSegment(seg)
+  )
+    return getPitchedCoverY(seg, lz)
   return getRoofSurfaceFaceBoundsAt(seg, lx, lz).surfaceYAt(lx, lz)
 }
 

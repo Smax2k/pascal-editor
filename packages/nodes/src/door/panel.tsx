@@ -80,7 +80,7 @@ const SIDELIGHT_MAX = 0.6
 // The hardware slot's declared default (packages/core/src/node-slots/door.ts), shown as "Default".
 const HARDWARE_FINISH_DEFAULT = 'library:metal-chrome'
 
-// What the viewer draws for each stored leaf count (door-system `slidingPanels`, folding chain).
+// What the viewer draws for each stored leaf count (core `slidingPanels`, folding chain).
 const FOLDING_PANEL_COUNTS = [2, 4, 6, 8] as const
 const SLIDING_PANEL_COUNTS = [2, 3, 4] as const
 const foldingPanelCount = (leafCount: number) =>
@@ -1124,14 +1124,43 @@ export default function DoorPanel() {
                     {i18n._({ id: 'node.door.panel.panels', message: 'Panels' })}
                   </span>
                   <SegmentedControl
-                    onChange={(v) =>
-                      handleUpdate({ leafCount: Number(v) as DoorNode['leafCount'] })
-                    }
+                    onChange={(v) => {
+                      const count = Number(v) as 2 | 3 | 4
+                      handleUpdate({
+                        leafCount: count,
+                        ...(node.slidingTracks && node.slidingTracks > count
+                          ? { slidingTracks: count }
+                          : {}),
+                      })
+                    }}
                     options={SLIDING_PANEL_COUNTS.map((count) => ({
                       label: String(count),
                       value: String(count),
                     }))}
                     value={String(slidingPanelCount(node.leafCount))}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                    {i18n._({ id: 'node.door.panel.rail', message: 'Rail' })}
+                  </span>
+                  <SegmentedControl
+                    onChange={(v) =>
+                      handleUpdate({
+                        slidingTracks:
+                          v === 'auto' ? undefined : (Number(v) as DoorNode['slidingTracks']),
+                      })
+                    }
+                    options={[
+                      {
+                        label: i18n._({ id: 'node.door.panel.auto', message: 'Auto' }),
+                        value: 'auto',
+                      },
+                      ...SLIDING_PANEL_COUNTS.filter(
+                        (count) => count <= slidingPanelCount(node.leafCount),
+                      ).map((count) => ({ label: String(count), value: String(count) })),
+                    ]}
+                    value={String(node.slidingTracks ?? 'auto')}
                   />
                 </div>
               </>

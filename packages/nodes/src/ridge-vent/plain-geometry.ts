@@ -16,7 +16,7 @@ import {
 import { roofMaterialSlots } from '@pascal-app/viewer/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { copyPlainMeshPart } from '../shared/plain-geometry'
-import { RIDGE_LIFT, resolveRidgeSnap } from '../shared/ridge-snap'
+import { resolveRidgeSnap } from '../shared/ridge-snap'
 import { getRoofTopSurfaceY } from '../shared/roof-surface'
 import { clipGeometryByHostSegmentTrim, segmentHasTrim } from '../shared/segment-trim-clip'
 import { buildRidgeVentGeometry } from './geometry'
@@ -39,11 +39,9 @@ export function ridgeVentSegmentLocalPose(node: RidgeVentNode, segment?: RoofSeg
   const ridgeZ = snap ? snap.localZ : (nodePosition[2] ?? 0)
   const baseY = segment ? getRoofTopSurfaceY(ridgeX, ridgeZ, segment) : 0
   const yOffset = Math.max(-2, Math.min(2, nodePosition[1] ?? 0))
-  const ridgeY = node.surfaceBinding
-    ? nodePosition[1] + RIDGE_LIFT
-    : segment
-      ? baseY + RIDGE_LIFT + yOffset
-      : yOffset
+  // The mesh already contains the full cap thickness and follows both
+  // slopes. An extra display lift would leave daylight beneath it.
+  const ridgeY = node.surfaceBinding ? nodePosition[1] : baseY + yOffset
   const position: [number, number, number] = [ridgeX, ridgeY, ridgeZ]
   const effectiveNode: RidgeVentNode = {
     ...node,

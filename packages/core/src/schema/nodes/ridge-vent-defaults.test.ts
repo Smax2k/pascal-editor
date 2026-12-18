@@ -14,7 +14,7 @@ import {
 } from './roof-segment'
 
 describe('createDefaultRidgeVentsForSegment', () => {
-  test('creates one shingled default ridge vent for gable roofs', () => {
+  test('creates one rounded default ridge vent for gable roofs', () => {
     const segment = RoofSegmentNode.parse({
       roofType: 'gable',
       width: 8,
@@ -25,7 +25,7 @@ describe('createDefaultRidgeVentsForSegment', () => {
 
     expect(vents).toHaveLength(1)
     expect(vents[0]?.name).toBe('Ridge Vent')
-    expect(vents[0]?.style).toBe('shingled')
+    expect(vents[0]?.style).toBe('standard')
     expect(vents[0]?.roofSegmentId).toBe(segment.id)
     expect(isDefaultRidgeVentNode(vents[0], segment.id)).toBe(true)
   })

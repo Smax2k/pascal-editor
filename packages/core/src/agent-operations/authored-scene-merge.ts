@@ -1,5 +1,5 @@
 import { refuse } from '../agent-tools/refusal'
-import type { AnyNode } from '../schema'
+import { type AnyNode, isDefaultDownspoutNode, isDefaultGutterNode } from '../schema'
 import {
   isDerivedNode,
   manualSurfaceHoles,
@@ -139,6 +139,47 @@ export function authoredSceneChanges(
       delete effective[id]
     } else if (!desired) {
       const owned = reconcilerOwned(now)
+      // On load, migrateRoofSurfaceMaterials fills a missing edge from the
+      // wall. Only discount that exact copy; a repainted edge or wall stays
+      // part of the comparison that protects an edited roof from deletion.
+      if (
+        old.type === 'roof' &&
+        now.type === 'roof' &&
+        old.edgeMaterialPreset === undefined &&
+        old.edgeMaterial === undefined &&
+        old.wallMaterialPreset !== undefined &&
+        now.edgeMaterialPreset === old.wallMaterialPreset
+      ) {
+        owned.add('edgeMaterialPreset')
+      }
+      // Roof accessories are generated after the candidate reaches the store.
+      // They follow a removed segment through its subtree delete. A manually
+      // added child (or a run taken over by hand) still blocks that deletion.
+      if (
+        now.type === 'roof-segment' &&
+        old.type === 'roof-segment' &&
+        old.metadata?.rainwaterLanding === true
+      ) {
+        const generated = now.children.filter((childId) => {
+          const child = current[childId]
+          if (!child || child.parentId !== id) return false
+          if (child.type !== 'gutter' && child.type !== 'downspout') return false
+          if (
+            child.material ||
+            child.materialPreset !== 'preset-white' ||
+            Object.values(child.slots ?? {}).some((ref) => ref !== old.metadata?.rainwaterColor)
+          )
+            return false
+          if (isDefaultGutterNode(child, now.id))
+            return !(child.outlets ?? []).some((o) => !o.generatedBy)
+          if (!isDefaultDownspoutNode(child) || child.lengthMode === 'manual') return false
+          return !!child.gutterId && isDefaultGutterNode(current[child.gutterId], now.id)
+        })
+        if (generated.length === now.children.length && !old.children.length) {
+          owned.add('children')
+          for (const childId of generated) delete effective[childId]
+        }
+      }
       if (!equal(personView(now, owned), personView(old, owned)))
         refuse(
           'authored_edit_conflict',
@@ -155,6 +196,22 @@ export function authoredSceneChanges(
             const [b, c, n] = [old, now, desired].map(
               (node) => (node as Record<string, unknown>)[key],
             )
+            // Older conversions applied trim colours after writing the roof.
+            // Keep a different, hand-painted finish on first adoption, including
+            // a role cleared on the segment to show a painted parent instead.
+            if (
+              old.type === 'roof-segment' &&
+              now.type === 'roof-segment' &&
+              desired.type === 'roof-segment' &&
+              !old.metadata?.covering &&
+              now.metadata?.covering &&
+              desired.metadata?.covering &&
+              key.endsWith('MaterialPreset') &&
+              b === undefined &&
+              n !== undefined
+            ) {
+              return c === undefined ? [] : [[key, c]]
+            }
             // What the reconciler owns follows the design where it changed, else stays as derived.
             const entry = owned.has(key)
               ? SURFACE_HOLES.has(key) || equal(b, n)
@@ -165,6 +222,20 @@ export function authoredSceneChanges(
           },
         ),
       ) as AnyNode
+      // The joint pattern belongs to the design's paint. A previous conversion
+      // may predate patterns: never add one over a finish changed by hand.
+      if (
+        old.type === 'zone' &&
+        now.type === 'zone' &&
+        value.type === 'zone' &&
+        value.floor?.pattern &&
+        now.floor?.finish !== old.floor?.finish &&
+        value.floor.finish === now.floor?.finish &&
+        value.floor.pattern !== now.floor?.pattern
+      ) {
+        const { pattern: _, ...floor } = value.floor
+        value.floor = now.floor?.pattern ? { ...floor, pattern: now.floor.pattern } : floor
+      }
       effective[id] = value
       if (!equal(now, value)) {
         const data: Record<string, unknown> = {}

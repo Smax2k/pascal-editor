@@ -9,7 +9,7 @@ import {
   WINDOW_STYLES,
   type WindowStyle,
 } from '../building/opening-style-presets'
-import { doorFacing, wallOpeningCeilingOver } from '../building/wall-openings'
+import { doorFacing, doorHardwareSides, wallOpeningCeilingOver } from '../building/wall-openings'
 import {
   NEW_WINDOW_FRAME_THICKNESS,
   windowTakesStyle,
@@ -17,6 +17,7 @@ import {
 } from '../building/window-types'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
 import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { placementSwing } from '../lib/door-operation'
 import { floorRoomFaces } from '../lib/floor-room-faces'
 import {
   matchScriptSlotsToLibrary,
@@ -52,6 +53,8 @@ import {
   type GeometryArtifactManifest,
   getActiveRoofHeight,
   getCurtainWallConfig,
+  getPitchedCoverY,
+  getRoofSegmentVisibleTopBounds,
   getSegmentSlopeFrame,
   LevelNode,
   RoofNode,
@@ -67,6 +70,7 @@ import {
   ZoneNode,
 } from '../schema'
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
+import { MIN_ROOF_SEGMENT_TRIM_SPAN } from '../schema/nodes/roof-segment'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
 import { planRoofLevel } from '../services/roof-level'
@@ -202,7 +206,7 @@ export type AuthorSceneReport = {
   stairs: number
   /** Voids cut through a level's floor and the ceiling under it. */
   voids: number
-  /** Pascal's own roof segments, on the building's roof level. */
+  /** Pascal's own roof segments, including lower wings. */
   roofSegments: number
   /** Units under the building, one per distinct name the rooms and the payload give. */
   units: number
@@ -844,7 +848,24 @@ export function authorScene(
     }
     for (const item of level.items ?? []) claimSourceKey(item.id)
   })
+  const roofs: { key: string; index: number; roof: NonNullable<AuthorScenePayload['roof']> }[] = []
+  if (payload.roof && (payload.roof.segments.length || payload.roof.items?.length)) {
+    claimSourceKey('roof')
+    claimSourceKey('level/roof')
+    roofs.push({ key: 'roof', index: payload.levels.length - 1, roof: payload.roof })
+  }
   for (const item of payload.roof?.items ?? []) claimSourceKey(item.id)
+  for (const [index, level] of payload.levels.entries()) {
+    for (const roof of level.lowerRoofs ?? []) {
+      if (!payload.levels[index + 1])
+        refuse('no_storey_above', `Use roof for "${roof.id}" over the top storey.`, {
+          mutationApplied: false,
+        })
+      const key = `roof/${index}/${roof.id}`
+      claimSourceKey(key)
+      roofs.push({ key, index, roof })
+    }
+  }
   for (const unit of payload.units) claimSourceKey(`unit/${unit.name}`)
   const buildings = Object.values(scene).filter((n) => n.type === 'building')
   const selected =
@@ -951,6 +972,10 @@ export function authorScene(
     wallNodes: Map<string, JoinedWall & { node: WallNode }>
   }[] = []
   const itemNodeIds = new Map<string, string>()
+  const doorSpecs = new Map<
+    string,
+    { id: string; spec: NonNullable<AuthorSceneWall['openings']>[number] }
+  >()
   const itemFrames = new Map<string, Frame>()
   const skirtings: {
     id: string
@@ -1006,7 +1031,24 @@ export function authorScene(
     const carrying = walls
       .map((w) => w.spec.height)
       .filter((height) => storey > 0 && !reaches(height) && height >= storey - FLOOR_DEPTH)
-    if (carrying.length)
+    if (index === 0 && level.floorThickness !== undefined)
+      defect('level/0', 'no_floor_below', 'floorThickness describes the floor over another level.')
+    if (index > 0 && level.terrainSkirt)
+      defect(`level/${index}`, 'not_ground_floor', 'Only a ground floor can fill to terrain.')
+    if (above?.floorThickness !== undefined) {
+      if (above.floorThickness < MIN_SLAB_THICKNESS || above.floorThickness >= storey)
+        defect(
+          `level/${index + 1}`,
+          'invalid_floor_thickness',
+          `The floor must be at least ${metres(MIN_SLAB_THICKNESS)} thick and thinner than the storey.`,
+        )
+      else
+        floorsAbove.set(index + 1, {
+          below: level.name,
+          wallHeight: storey - above.floorThickness,
+          storey,
+        })
+    } else if (carrying.length)
       floorsAbove.set(index + 1, { below: level.name, wallHeight: Math.max(...carrying), storey })
     const stopped = [
       ...new Set(walls.filter((w) => w.height !== w.spec.height).map((w) => w.spec.height)),
@@ -1183,8 +1225,10 @@ export function authorScene(
           visible: true,
           metadata: { authorScene: { id, color: o.color ?? null } },
           wallId: node.id,
-          casingFaceA: true,
-          casingFaceB: true,
+          casingFaceA: o.casing ?? true,
+          casingFaceB: o.casing ?? true,
+          ...(o.frameDepth !== undefined ? { frameDepth: o.frameDepth } : {}),
+          position: [x, o.sill + height / 2, o.frameOffset ?? 0],
           width,
           height,
           rotation: [0, 0, 0],
@@ -1204,7 +1248,6 @@ export function authorScene(
             ...common,
             type: 'door',
             frameThickness: NEW_DOOR_FRAME_THICKNESS,
-            position: [x, o.sill + height / 2, 0],
             openingKind: 'opening',
           })
           report.passages++
@@ -1219,27 +1262,32 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
-          const hingesSide = o.hinge === 'end' ? 'right' : 'left'
-          const handleSide = hingesSide === 'right' ? 'left' : 'right'
-          if (o.hinge) say(`door ${id}: handle set opposite the hinge (${handleSide})`)
+          if (type === 'sliding' && o.slidingTracks && o.slidingTracks > (o.leaves ?? 2)) {
+            defect(
+              id,
+              'too_many_tracks',
+              `A ${o.leaves ?? 2}-panel door cannot use ${o.slidingTracks} tracks.`,
+            )
+          }
           opening = DoorNode.parse({
             ...common,
             type: 'door',
             frameThickness: NEW_DOOR_FRAME_THICKNESS,
-            position: [x, o.sill + height / 2, 0],
             ...(type && isDoorType(type) ? doorTypeFields(type) : {}),
+            ...(type === 'garage-sectional' && o.garagePanelCount
+              ? { garagePanelCount: o.garagePanelCount }
+              : {}),
             ...(style && isDoorStyle(style) ? doorStyleLook(style) : {}),
             ...(o.leaves ? { leafCount: o.leaves } : {}),
             sidelightLeft: o.sidelightLeft,
             sidelightRight: o.sidelightRight,
             transomHeight: o.transomHeight,
             slidingStyle: o.slidingStyle,
+            ...(type === 'sliding' && o.slidingTracks ? { slidingTracks: o.slidingTracks } : {}),
             ...(o.slideDirection ? { slideDirection: o.slideDirection } : {}),
-            hingesSide,
-            handleSide,
             handleStyle: o.handleStyle,
-            ...(o.swing ? { swingDirection: o.swing === 'back' ? 'outward' : 'inward' } : {}),
           })
+          doorSpecs.set(opening.id, { id, spec: o })
           report.doors++
         } else {
           const type = o.type
@@ -1278,7 +1326,8 @@ export function authorScene(
             rollerShutterBoxHeight: o.rollerShutterBoxHeight,
             rollerShutterOpen: o.rollerShutterOpen,
             frameThickness: NEW_WINDOW_FRAME_THICKNESS,
-            position: [x, o.sill + height / 2, 0],
+            casementStyle: o.casementStyle,
+            sill: o.sillExterior,
             ...(windowType ? windowTypeFields(windowType) : {}),
             ...(o.openingDirection === undefined ? {} : { openingDirection: o.openingDirection }),
             ...(style && isWindowStyle(style) && takesStyle ? getWindowStyleOverrides(style) : {}),
@@ -1520,6 +1569,16 @@ export function authorScene(
           `"${room.name}" has ${room.floorRegions.length} floor regions: regions are fixed polygons that do not follow a resize; use one floor finish.`,
         )
       const finish = finishRef(room.floor, id)
+      const pattern =
+        HEX.test(room.floor ?? '') && !room.floorCode && finishes.materials
+          ? room.floorPattern
+          : undefined
+      if (room.floorPattern && !pattern)
+        warn(
+          id,
+          'floor_pattern_skipped',
+          'The floor pattern needs a solid #rrggbb scene paint and no floorCode.',
+        )
       const regions = room.floorRegions.map((r, k) => ({
         id: `region_${k}`,
         polygon: r.polygon,
@@ -1534,6 +1593,7 @@ export function authorScene(
               floor: {
                 ...zone.floor,
                 ...(finish ? { finish } : {}),
+                ...(pattern ? { pattern } : {}),
                 ...(regions.length ? { regions } : {}),
               },
             }
@@ -1612,9 +1672,23 @@ export function authorScene(
     const wall = written[opening.parentId ?? '']
     if (opening.type !== 'door' || wall?.type !== 'wall' || scaffoldIds.has(opening.id)) continue
     const facing = doorFacing(wall)
+    const authored = doorSpecs.get(opening.id)
+    const spec = authored?.spec
+    // The payload names a jamb of the wall. A half-turn reverses both axes
+    // of a single leaf, so resolve its hardware and swing after room detection.
+    const reverse = facing.side === 'back' && opening.doorType === 'hinged' && !opening.source
+    const hardware = doorHardwareSides({
+      hingesSide: (spec?.hinge === 'end') !== reverse ? 'right' : 'left',
+    })
+    if (spec?.hinge)
+      say(`door ${authored?.id}: handle set opposite the hinge (${hardware.handleSide})`)
     written[opening.id] = {
       ...opening,
       ...facing,
+      ...(authored ? hardware : {}),
+      ...(spec?.swing
+        ? { swingDirection: placementSwing(opening, facing.rotation[1], spec.swing) }
+        : {}),
       position: doorPositionForFacing(opening, facing.rotation),
     }
   }
@@ -1637,13 +1711,18 @@ export function authorScene(
     written = JSON.parse(json)
   }
 
+  const plates = (levelId: string) =>
+    Object.values(written).filter(
+      (node): node is SlabNode =>
+        node.type === 'slab' && node.parentId === levelId && node.plateRole === 'base',
+    )
+  if (payload.levels[0]?.terrainSkirt) {
+    for (const plate of plates(levelNodes[0]!.id)) {
+      written[plate.id] = { ...plate, terrainSkirt: true }
+    }
+  }
   // ---------- the floor between storeys: each upper plate keeps its top and reaches down to the walls ----------
   for (const [index, { below, wallHeight, storey }] of floorsAbove) {
-    const plates = (levelId: string) =>
-      Object.values(written).filter(
-        (node): node is SlabNode =>
-          node.type === 'slab' && node.parentId === levelId && node.plateRole === 'base',
-      )
     // The carrying walls stand on the floor below; their tops, in this level's frame, are its underside.
     const lower = plates(levelNodes[index - 1]!.id)
     const underside = (lower.length ? Math.max(...lower.map((p) => p.elevation)) : 0) + wallHeight
@@ -2405,16 +2484,44 @@ export function authorScene(
     }
   })
 
-  // ---------- the roof: on the building's roof level above the top storey, as create_roof puts it ----------
-  const roof = payload.roof
-  if (roof && (roof.segments.length || roof.items?.length)) {
-    const top = levelNodes.at(-1)!
+  // As in create_roof, the level directly above the supporting walls owns
+  // the roof. Only the main roof needs a new, dedicated level.
+  for (const { key, index, roof } of roofs) {
+    const carrier = levelNodes[index]!
+    const trimColor = finishRef(roof.trimColor, key)
+    const wallColor = trimColor && finishRef(roof.wallColor, key)
     const segments = roof.segments.map((spec, i) => {
+      if (spec.trimBack && spec.depth - spec.trimBack < MIN_ROOF_SEGMENT_TRIM_SPAN)
+        refuse(
+          'roof_trim_too_deep',
+          `${key} segment ${i}: leave at least ${metres(MIN_ROOF_SEGMENT_TRIM_SPAN)} of depth.`,
+          { mutationApplied: false },
+        )
+      if (spec.rainwaterLanding && spec.roofType !== 'shed')
+        refuse(
+          'invalid_rainwater_landing',
+          `${key} segment ${i}: only a shed can receive automatic downspouts.`,
+          { mutationApplied: false },
+        )
       const segment = RoofSegmentNode.parse({
+        id: mint('rseg', `${key}/segment/${i}`),
         roofType: spec.roofType,
         width: spec.width,
         depth: spec.depth,
-        wallHeight: 0,
+        wallHeight: spec.wallHeight ?? 0,
+        wallThickness: spec.wallThickness,
+        deckThickness: spec.deckThickness,
+        shingleThickness: spec.shingleThickness,
+        trim: spec.trimBack === undefined ? undefined : { back: spec.trimBack },
+        fascia: spec.fascia,
+        fasciaHighEdge: spec.fasciaHighEdge,
+        metadata: {
+          covering: spec.covering,
+          rainwaterLanding: spec.rainwaterLanding,
+          rainwaterColor: spec.rainwaterColor,
+          autoGutter: spec.autoGutter,
+          autoRidgeVent: spec.autoRidgeVent,
+        },
         rotation: (spec.rotation * Math.PI) / 180,
         position: [spec.center[0], 0, spec.center[1]],
         ...(spec.pitch !== undefined && { pitch: spec.pitch }),
@@ -2425,18 +2532,31 @@ export function authorScene(
         spec.roofType === 'barrel'
           ? spec.overhang
           : spec.overhang / getSegmentSlopeFrame(segment).cosTheta
-      return { ...segment, id: mint('rseg', `roof/segment/${i}`), overhang }
+      return { ...segment, overhang }
     })
-    const peak = Math.max(0, ...segments.map((segment) => getActiveRoofHeight(segment)))
-    // Nothing stands above the payload's top level in its candidate: the plan is a roof level.
-    const plan = planRoofLevel(written, top.id, peak)
+    const peak = Math.max(
+      0,
+      ...segments.map((segment, i) => {
+        const spec = roof.segments[i]!
+        if (spec.deckThickness === undefined && spec.shingleThickness === undefined)
+          return segment.wallHeight + getActiveRoofHeight(segment)
+        if (segment.roofType === 'shed')
+          return getPitchedCoverY(segment, getRoofSegmentVisibleTopBounds(segment).minZ)
+        if (segment.roofType === 'gable' || segment.roofType === 'flat')
+          return getPitchedCoverY(segment, 0)
+        return segment.wallHeight + getActiveRoofHeight(segment)
+      }),
+    )
+    const plan = planRoofLevel(written, carrier.id, peak)
+    if (key !== 'roof' && plan.kind !== 'storey')
+      refuse('no_storey_above', `No upper storey to hold ${key}.`, { mutationApplied: false })
     const created = plan.kind === 'roof' ? plan.create : null
     const levelId = created ? mint('level', 'level/roof') : plan.levelId
     if (created)
       written = applySceneChanges(written, {
         create: [{ node: { ...created, id: levelId } as AnyNode, parentId: building!.id }],
       })
-    report.ids['level/roof'] = levelId
+    if (key === 'roof') report.ids['level/roof'] = levelId
     // A roof measured from the top storey's floor stands this much lower on the roof level.
     const offset = plan.storeyOffset
     let rises = peak
@@ -2444,14 +2564,14 @@ export function authorScene(
       const cx = segments.reduce((sum, s) => sum + s.position[0], 0) / segments.length
       const cz = segments.reduce((sum, s) => sum + s.position[2], 0) / segments.length
       const node = RoofNode.parse({
-        id: mint('roof', 'roof'),
+        id: mint('roof', key),
         name: roof.name ?? 'Roof',
         parentId: levelId,
         position: [cx, 0, cz],
         rotation: 0,
         support: { kind: 'walls' },
         children: segments.map((segment) => segment.id),
-        metadata: { authorScene: { id: 'roof' } },
+        metadata: { authorScene: { id: key } },
       })
       written = applySceneChanges(written, {
         create: [
@@ -2469,13 +2589,13 @@ export function authorScene(
       const elevation = resolveRoofElevation(written[node.id] as RoofNode, written)
       written[node.id] = { ...node, position: [cx, elevation, cz] } as AnyNode
       rises = elevation + peak
-      report.ids.roof = node.id
-      report.roofSegments = segments.length
+      report.ids[key] = node.id
+      report.roofSegments += segments.length
       for (const [role, color] of [
         ['top', roof.color],
         ['wall', roof.wallColor],
       ] as const) {
-        const finish = finishRef(color, 'roof')
+        const finish = finishRef(color, key)
         if (finish)
           try {
             const { changes } = paint(
@@ -2486,8 +2606,22 @@ export function authorScene(
             for (const u of changes?.update ?? [])
               written[u.id] = { ...written[u.id], ...u.data } as AnyNode
           } catch (error) {
-            defect('roof', 'paint_refused', (error as Error).message)
+            defect(key, 'paint_refused', (error as Error).message)
           }
+      }
+      // Apply after painting the whole roof, which clears segment overrides.
+      if (trimColor) {
+        for (const { id } of segments) {
+          written[id] = {
+            ...written[id],
+            wallMaterialPreset: trimColor,
+            edgeMaterialPreset: trimColor,
+            fasciaMaterialPreset: trimColor,
+            heelMaterialPreset: wallColor,
+            gableLeftMaterialPreset: wallColor,
+            gableRightMaterialPreset: wallColor,
+          } as RoofSegmentNode
+        }
       }
     }
     for (const item of roof.items ?? []) {

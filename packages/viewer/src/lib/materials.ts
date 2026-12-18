@@ -118,6 +118,29 @@ const sideMap: Record<MaterialProperties['side'], THREE.Side> = {
 
 const materialCache = new Map<string, THREE.Material>()
 const defaultMaterialCache = new Map<string, THREE.Material>()
+
+// At a flush junction MSAA can give a sample to a hidden horizontal cap
+// instead of the facade above it. Bias just that cap, leaving dimensions,
+// picking and the shared paint intact.
+function biasJunction(cap: THREE.Material) {
+  cap.polygonOffset = true
+  cap.polygonOffsetFactor = 1
+  cap.polygonOffsetUnits = 1
+}
+
+// Only for solid colours. Textured presets get the same bias at creation,
+// so the asynchronously assigned maps still reach the correct instance.
+export function junctionMaterial(base: THREE.Material): THREE.Material {
+  const key = `junction-${base.uuid}`
+  const cached = defaultMaterialCache.get(key)
+  if (cached) return cached
+  const cap = base.clone()
+  biasJunction(cap)
+  cap.userData.__pascalCachedMaterial = true
+  defaultMaterialCache.set(key, cap)
+  return cap
+}
+
 const surfaceRoleMaterialCache = new Map<string, THREE.Material>()
 const textureCache = new Map<string, THREE.Texture>()
 const textureLoadPromises = new Map<string, Promise<THREE.Texture | null>>()
@@ -656,8 +679,9 @@ export function applyMaterialPresetToMaterials(
 export function createMaterialFromPreset(
   preset: MaterialPresetPayload,
   shading: RenderShading = 'rendered',
+  junction = false,
 ): THREE.Material {
-  const cacheKey = `${shading}-${JSON.stringify(preset)}`
+  const cacheKey = `${junction ? 'junction-' : ''}${shading}-${JSON.stringify(preset)}`
 
   if (materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey)!
@@ -666,6 +690,7 @@ export function createMaterialFromPreset(
   const material =
     shading === 'solid' ? new MeshLambertNodeMaterial() : new MeshStandardNodeMaterial()
   applyMaterialPresetToMaterials(material, preset)
+  if (junction) biasJunction(material)
   maybeApplyGlassFresnel(material)
   material.userData.__pascalCachedMaterial = true
   materialCache.set(cacheKey, material)
@@ -896,19 +921,20 @@ export function resolveSlotDefaultMaterial(
   slotDefault: string,
   shading: RenderShading = 'rendered',
   roughness = 0.9,
+  junction = false,
 ): THREE.Material {
   slotDefault = resolveSlotDefaultRef(slotDefault)
   if (slotDefault === SOLAR_PANEL_DEFAULT_REF) {
     return getSolarPanelDefaultMaterial(shading)
   }
   if (parseMaterialRef(slotDefault)?.kind === 'library') {
-    return (
-      createMaterialFromPresetRef(slotDefault, shading) ??
-      cachedDefaultMaterial(`slot-#ffffff-${roughness}`, '#ffffff', roughness, shading)
-    )
+    const preset = getMaterialPresetByRef(slotDefault)
+    if (preset) return createMaterialFromPreset(preset, shading, junction)
+    slotDefault = '#ffffff'
   }
   const color = slotDefault.startsWith('#') ? slotDefault.toLowerCase() : slotDefault
-  return cachedDefaultMaterial(`slot-${color}-${roughness}`, color, roughness, shading)
+  const base = cachedDefaultMaterial(`slot-${color}-${roughness}`, color, roughness, shading)
+  return junction ? junctionMaterial(base) : base
 }
 
 export function createDefaultMaterial(

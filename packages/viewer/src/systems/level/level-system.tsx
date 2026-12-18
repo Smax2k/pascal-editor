@@ -44,6 +44,7 @@ export const LevelSystem = () => {
     }
     const levelMode = useViewer.getState().levelMode
     const hideAbove = useViewer.getState().hideLevelsAboveSelection
+    const hiddenLevelShadows = useViewer.getState().hiddenLevelShadows
     const selectedLevel = useViewer.getState().selection.levelId
     const levelsRevealing = useViewer.getState().levelsRevealing
 
@@ -94,6 +95,7 @@ export const LevelSystem = () => {
       const { visible, shadowOnly } = resolveLevelVisibility({
         levelMode,
         hideAbove,
+        hiddenLevelShadows,
         hasSelectedLevel: Boolean(selectedLevel),
         isSelected: level?.id === selectedLevel,
         index,

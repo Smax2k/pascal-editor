@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  createDefaultRidgeVentsForSegment,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -10,7 +11,10 @@ import {
 } from '@pascal-app/core'
 import { RoofSystem, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import type { Mesh, MeshStandardMaterial } from 'three'
+import { type Mesh, type MeshStandardMaterial, Texture } from 'three'
+import { color } from 'three/tsl'
+import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { courseMaterial } from './covering'
 import RoofSegmentRenderer from './renderer'
 
 globalThis.requestAnimationFrame ??= () => 0
@@ -22,6 +26,80 @@ beforeEach(() => {
 })
 afterEach(() => {
   useScene.setState({ nodes: oldNodes })
+})
+
+test('standing seams preserve explicit maps, shaders and shared paints', () => {
+  const paint = new MeshStandardNodeMaterial({ color: '#75838b' })
+  const map = new Texture()
+  try {
+    paint.map = map
+    expect(courseMaterial(paint, 'standing-seam')).toBeNull()
+    paint.map = null
+    paint.colorNode = color('#114455')
+    expect(courseMaterial(paint, 'standing-seam')).toBeNull()
+    paint.colorNode = null
+    for (const covering of ['plain', undefined, 'legacy']) {
+      expect(courseMaterial(paint, covering)).toBeNull()
+    }
+    for (const covering of ['slate', 'tile', 'standing-seam']) {
+      const textured = courseMaterial(paint, covering)
+      expect(textured?.colorNode).toBeTruthy()
+      expect(paint.colorNode).toBeNull()
+      textured?.dispose()
+    }
+  } finally {
+    paint.dispose()
+    map.dispose()
+  }
+})
+
+test('north and south shed decks get seams only on their painted tops in rendered mode', async () => {
+  const previous = useScene.getState()
+  const { shading, textures, debugColors } = useViewer.getState()
+  const segments = [0, Math.PI].map((rotation, i) =>
+    RoofSegmentNode.parse({
+      id: `rseg_zinc-${i}`,
+      roofType: 'shed',
+      rotation,
+      pitch: 6,
+      width: 10.3,
+      depth: i ? 4 : 3.5,
+      topMaterial: { properties: { color: '#75838b' } },
+      metadata: { covering: 'standing-seam', autoRidgeVent: false },
+    }),
+  )
+  useScene.setState({ nodes: Object.fromEntries(segments.map((s) => [s.id, s])) })
+  useViewer.setState({ shading: 'rendered', textures: true, debugColors: false })
+  const renderer = await create(
+    <>
+      {segments.map((s) => (
+        <RoofSegmentRenderer key={s.id} node={s} />
+      ))}
+    </>,
+  )
+  try {
+    const materials = (s: RoofSegmentNode) =>
+      (sceneRegistry.nodes.get(s.id) as Mesh).material as MeshStandardNodeMaterial[]
+    for (const s of segments) {
+      const mesh = sceneRegistry.nodes.get(s.id) as Mesh
+      expect(mesh.rotation.y).toBeCloseTo(s.rotation)
+      expect(materials(s)[3]!.color.getHexString()).toBe('75838b')
+      expect(materials(s)[3]!.colorNode).toBeTruthy()
+      expect(materials(s)[0]!.colorNode).toBeFalsy()
+      expect(createDefaultRidgeVentsForSegment(s)).toEqual([])
+    }
+    await act(async () => {
+      useViewer.setState({ textures: false })
+    })
+    for (const s of segments) {
+      expect(materials(s)[3]!.colorNode).toBeFalsy()
+      expect(materials(s)[3]!.color.getHexString()).toBe('75838b')
+    }
+  } finally {
+    await renderer.unmount()
+    useViewer.setState({ shading, textures, debugColors })
+    useScene.setState(previous)
+  }
 })
 
 test('a painted segment whose renderer mounts after the scene-load pass still builds, unknown preset included', async () => {

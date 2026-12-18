@@ -12,7 +12,7 @@ import { resolveLevelVisibility } from '../systems/level/level-utils'
 
 export type SlicePresentation = Pick<
   ReturnType<typeof useViewer.getState>,
-  'levelMode' | 'hideLevelsAboveSelection' | 'selection' | 'levelsRevealing'
+  'levelMode' | 'hideLevelsAboveSelection' | 'hiddenLevelShadows' | 'selection' | 'levelsRevealing'
 >
 export type LevelSlice = { levelId: string; band: readonly [number, number] }
 
@@ -35,6 +35,7 @@ export function compiledLevelSlices(
       const { visible, shadowOnly } = resolveLevelVisibility({
         levelMode: state.levelMode,
         hideAbove: state.hideLevelsAboveSelection,
+        hiddenLevelShadows: state.hiddenLevelShadows,
         hasSelectedLevel: !!selected,
         isSelected: id === selected?.id,
         index: level.level,

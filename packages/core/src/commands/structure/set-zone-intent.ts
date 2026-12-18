@@ -199,6 +199,7 @@ export function setZoneIntent(
   }
   if (patch.floor !== undefined) {
     data.floor = patch.floor === null ? undefined : { ...zone.floor }
+    if (patch.floor?.finish !== undefined && data.floor) delete data.floor.pattern
     if (patch.floor)
       for (const key of [
         'elevation',

@@ -61,6 +61,56 @@ function rotatedSurfaceYAt(
 }
 
 describe('buildRidgeVentGeometry', () => {
+  for (const [pitch, width, height, length] of [
+    [6, 0.24, 0.055, 4.12],
+    [40, 0.3, 0.1, 11.86],
+    [52, 0.375, 0.145, 7.93],
+  ] as const) {
+    test(`round gable at ${pitch}°: level crown, continuous seat, exact top and span`, () => {
+      const segment = RoofSegmentNode.parse({ roofType: 'gable', pitch, width: length, depth: 6 })
+      const cap = RidgeVentNode.parse({ style: 'standard', width, height, length })
+      const geo = buildRidgeVentGeometry(cap, segment)
+      const pos = geo.getAttribute('position')
+      const normal = geo.getAttribute('normal')
+      const slope = Math.tan((pitch * Math.PI) / 180)
+      const section = new Map<number, number>()
+      let minimum = Infinity
+      let peak = -Infinity
+      let crownNormal = 0
+      let joint = Infinity
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i)
+        const y = pos.getY(i)
+        const z = pos.getZ(i)
+        minimum = Math.min(minimum, y + Math.abs(z) * slope)
+        peak = Math.max(peak, y)
+        if (Math.abs(x + length / 2) < 1e-5) {
+          section.set(z, Math.max(section.get(z) ?? -Infinity, y))
+          if (Math.abs(z) < 1e-6) crownNormal = Math.max(crownNormal, normal.getY(i))
+        }
+        if (z === 0 && y > 0) joint = Math.min(joint, y)
+      }
+      const { minX, maxX } = xBounds(geo)
+      expect(maxX - minX).toBeCloseTo(length, 5)
+      expect(peak).toBeCloseTo(height, 6)
+      expect(minimum).toBeCloseTo(0, 6)
+      expect(crownNormal).toBeCloseTo(1, 6)
+      expect(joint).toBeCloseTo(height - 0.006, 6)
+      const a = width / 2
+      const spring = Math.min(0.8 * height, Math.max(0.02, 0.4 * height)) - a * slope
+      // Check the whole outside arch, not just its maximum. Adding the
+      // pitch to a curved profile would satisfy the max but leave a cusp.
+      expect(section.size).toBeGreaterThan(16)
+      for (const [z, y] of section) {
+        expect((z / a) ** 2 + ((y - spring) / (height - spring)) ** 2).toBeCloseTo(1, 5)
+      }
+      for (const z of [-a, 0, a]) {
+        expect(minYAtLocalPoint(geo, maxX, z)).toBeCloseTo(-Math.abs(z) * slope, 6)
+      }
+      geo.dispose()
+    })
+  }
+
   test('returns geometry with matching position / normal / uv counts', () => {
     const geo = buildRidgeVentGeometry(RidgeVentNode.parse({}))
     const p = geo.getAttribute('position').count

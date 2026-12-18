@@ -10,20 +10,11 @@ import type { CeilingNode } from '../schema/nodes/ceiling'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_CLAMP_MARGIN, getCoveringSlabUndersideAt } from '../services/storey'
+import { LUMBER_DEPTH } from './lumber-depth'
+
+export { LUMBER_DEPTH }
 
 const inches = (value: number) => value * 0.0254
-
-/**
- * Actual depth of dressed lumber (2021 IRC R602.3 / ALSC PS 20): what a
- * rafter, truss chord or ceiling joist of that size adds to its layer.
- */
-export const LUMBER_DEPTH: Record<NominalLumber, number> = {
-  '2x4': inches(3.5),
-  '2x6': inches(5.5),
-  '2x8': inches(7.25),
-  '2x10': inches(9.25),
-  '2x12': inches(11.25),
-}
 
 /**
  * Typical installed thickness of each roofing, the envelope the plane draws as

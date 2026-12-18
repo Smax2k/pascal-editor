@@ -37,6 +37,19 @@ test('touch controls expose two surfaces and disable Interact until the HUD has 
   expect(renderToStaticMarkup(<WalkthroughTouchControls />)).not.toContain('disabled=""')
 })
 
+test('a host can supply actions and keep the movement and look gestures', () => {
+  const html = renderToStaticMarkup(
+    <WalkthroughTouchControls>
+      <button type="button">Sortir</button>
+    </WalkthroughTouchControls>,
+  )
+  expect(html).toContain('data-walkthrough-stick')
+  expect(html).toContain('data-walkthrough-joystick')
+  expect(html).toContain('data-walkthrough-look')
+  expect(html).toContain('>Sortir</button>')
+  expect(html).not.toContain('>Exit</button>')
+})
+
 test('controls are opt-in and keyboard hints disappear from the touch HUD', () => {
   const props = {
     hints: [{ keys: ['WASD'], action: 'move' }],

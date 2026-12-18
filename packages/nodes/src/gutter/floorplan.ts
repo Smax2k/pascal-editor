@@ -7,10 +7,15 @@ import type {
   RoofNode,
   RoofSegmentNode,
 } from '@pascal-app/core'
-import { getRoofShapeEaveOverhang } from '@pascal-app/core'
+import {
+  getGutterFasciaMount,
+  getRoofShapeEaveOverhang,
+  outletDims,
+  outletShapeForProfile,
+  profileFloorMidZ,
+} from '@pascal-app/core'
 import { computeGutterMitres, type GutterWithSegment } from './corner-mitre'
 import { EAVE_TUCK_INWARD } from './eave-snap'
-import { outletDims, outletShapeForProfile, profileFloorMidZ } from './profile-geometry'
 
 /**
  * Floor-plan builder for a gutter. A gutter is a thin rain-water channel
@@ -76,7 +81,10 @@ export function buildGutterFloorplan(
   // the net move at a corner is then identical for both gutters, so they
   // still meet — now at the structural corner. Exact for right-angle
   // (hip / rectangular) corners.
-  const eaveInset = Math.max(0, getRoofShapeEaveOverhang(segment) - EAVE_TUCK_INWARD)
+  const mount = getGutterFasciaMount(segment)
+  const eaveInset = mount
+    ? mount.z - mount.wallZ
+    : Math.max(0, getRoofShapeEaveOverhang(segment) - EAVE_TUCK_INWARD)
   const backZ = -eaveInset
   const rimZ = width - eaveInset
 

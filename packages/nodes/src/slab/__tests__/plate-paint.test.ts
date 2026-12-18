@@ -141,6 +141,29 @@ describe('slab paint role resolution', () => {
 })
 
 describe('slab paint commit', () => {
+  test('a new room finish replaces its indicative pattern; a region edit keeps it', () => {
+    const patterned = ZoneSchema.parse({
+      ...zone,
+      floor: { ...zone.floor, finish: '#b88b5b', pattern: 'boards' },
+    })
+    useScene.setState({ nodes: { ...useScene.getState().nodes, [zone.id]: patterned } })
+    slabPaint.commit?.({
+      node: plate,
+      role: 'room:zone_a/region_1',
+      material: undefined,
+      materialPreset: WOOD,
+    })
+    expect(zoneNow().floor?.pattern).toBe('boards')
+    slabPaint.commit?.({
+      node: plate,
+      role: 'room:zone_a',
+      material: undefined,
+      materialPreset: TILE,
+    })
+    expect(zoneNow().floor?.pattern).toBeUndefined()
+    expect(zoneNow().floor?.finish).toBe(TILE)
+  })
+
   test('painting the plate top inside a room writes the room finish', () => {
     slabPaint.commit?.({
       node: plate,

@@ -793,7 +793,8 @@ export function GlbScene({
   // player through the world.
   useFrame((_, delta) => {
     if (levels.length === 0) return
-    const { levelMode, hideLevelsAboveSelection, selection, walkthroughMode } = useViewer.getState()
+    const { levelMode, hideLevelsAboveSelection, hiddenLevelShadows, selection, walkthroughMode } =
+      useViewer.getState()
     const selectedLevel = selection.levelId
     const selectedIdx = selectedLevel ? levels.findIndex((l) => l.id === selectedLevel) : -1
     levels.forEach(({ id, node, baseY }, index) => {
@@ -809,6 +810,7 @@ export function GlbScene({
         : resolveLevelVisibility({
             levelMode,
             hideAbove: hideLevelsAboveSelection,
+            hiddenLevelShadows,
             hasSelectedLevel: selectedIdx >= 0,
             isSelected: id === selectedLevel,
             index,

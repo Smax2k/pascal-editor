@@ -706,7 +706,7 @@ export function markTerrainSupportDependents(
       const level = nodes[resolveLevelId(node, nodes)]
       if (
         node.plateRole === 'base' &&
-        node.foundation?.type === 'solid' &&
+        (node.foundation?.type === 'solid' || node.terrainSkirt === true) &&
         (isGrade(resolveLevelId(node, nodes)) || (level?.type === 'level' && level.level === 0))
       ) {
         markDirty(node.id)

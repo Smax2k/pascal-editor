@@ -230,6 +230,28 @@ describe('catalog maps the asset CDN does not have yet', () => {
 })
 
 describe('a material settles on its own maps', () => {
+  test('a recessed cap and its unmodified floor both receive a late texture', async () => {
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = (async () => new Texture()) as typeof original
+    try {
+      const preset = {
+        maps: { albedoMap: 'https://cdn.test/material/test/junction_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never
+      const floor = createMaterialFromPreset(preset) as MeshStandardNodeMaterial
+      const cap = createMaterialFromPreset(preset, 'rendered', true) as MeshStandardNodeMaterial
+      expect(cap).not.toBe(floor)
+      expect(cap.polygonOffset).toBe(true)
+      expect(floor.polygonOffset).toBe(false)
+      await Bun.sleep(0)
+      expect(cap.map).toBeInstanceOf(Texture)
+      expect(floor.map).toBeInstanceOf(Texture)
+      expect(createMaterialFromPreset(preset, 'rendered', true)).toBe(cap)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+
   test('in flight until its map lands; another material loading does not hold it', async () => {
     const held: Array<() => void> = []
     const original = TextureLoader.prototype.loadAsync

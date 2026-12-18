@@ -225,6 +225,63 @@ describe('floor plate rendering', () => {
     expect(materialAt(mixed, [3, 3])).not.toBe(materialAt(mixed, [5, 1])!)
   })
 
+  test('floor joints follow the room only, share a material and do not move the slab', () => {
+    const color = '#b88b5b'
+    const { plate, ctx } = twoRoomScene({ a: color, b: color, region: color })
+    const zone = ctx.resolve<ZoneNode>('zone_a')!
+    const other = ctx.resolve<ZoneNode>('zone_b')!
+    const painted = buildSlabGeometry(plate, ctx)
+    const plain = materialAt(painted, [3, 3])!
+    zone.floor!.pattern = 'boards'
+    other.floor!.pattern = 'boards'
+    const boards = buildSlabGeometry(plate, ctx)
+    const wood = materialAt(boards, [3, 3])!
+    expect(wood).not.toBe(plain)
+    expect(wood).toBe(materialAt(boards, [5, 1]))
+    expect(materialAt(boards, [1, 1])).toBe(plain)
+    expect(topMeshAt(painted, [3, 3])!.geometry).toBe(topMeshAt(boards, [3, 3])!.geometry)
+    other.floor!.pattern = 'tiles'
+    const mixed = buildSlabGeometry(plate, ctx)
+    expect(materialAt(mixed, [3, 3])).toBe(wood)
+    expect(materialAt(mixed, [5, 1])).not.toBe(wood)
+    expect(materialAt(mixed, [5, 1])).not.toBe(plain)
+    const clay = buildSlabGeometry(plate, ctx, 'solid', false)
+    expect(materialAt(clay, [3, 3])).toBe(materialAt(clay, [5, 1]))
+    other.floor!.finish = WOOD
+    const library = buildSlabGeometry(plate, ctx)
+    delete other.floor!.pattern
+    expect(materialAt(library, [5, 1])).toBe(materialAt(buildSlabGeometry(plate, ctx), [5, 1]))
+  })
+
+  test('the solid plate cap under walls is recessed without biasing the room finish or fascia', () => {
+    const color = '#cfc9bf'
+    const { plate, ctx } = twoRoomScene({ a: color, b: color })
+    const base = SlabNode.parse({
+      ...plate,
+      plateRole: 'base',
+      slots: { surface: color, edge: color },
+    })
+    const group = buildSlabGeometry(base, ctx, 'rendered', true)
+    const cap = materialAt(group, [0, 2])
+    expect(cap?.polygonOffset).toBe(true)
+    expect(cap).toBe(materialAt(group, [4.1, 2]))
+    expect(materialAt(group, [3, 3])?.polygonOffset).toBe(false)
+    const edge = meshes(group).find((mesh) => mesh.userData.slotId === 'edge')
+    expect((edge?.material as Material | undefined)?.polygonOffset).toBe(false)
+  })
+
+  test('the derived plate keeps its own textured default independent of the same room finish', () => {
+    const { plate, ctx } = twoRoomScene({ a: WOOD, b: WOOD })
+    const base = SlabNode.parse({ ...plate, plateRole: 'base' })
+    const group = buildSlabGeometry(base, ctx, 'rendered', true)
+    const cap = materialAt(group, [0, 2])
+    expect(cap?.polygonOffset).toBe(true)
+    expect(materialAt(group, [4.1, 2])).toBe(cap)
+    expect(materialAt(group, [3, 3])?.polygonOffset).toBe(false)
+    expect(materialAt(group, [3, 3])).toBe(materialAt(group, [5, 2]))
+    expect(materialAt(buildSlabGeometry(base, ctx, 'rendered', true), [0, 2])).toBe(cap)
+  })
+
   test('the top and its UVs are identical across two builds', () => {
     const { plate, ctx } = twoRoomScene({ a: WOOD, b: TILE, region: TERRAZZO })
     const first = buildSlabGeometry(plate, ctx, 'rendered', true)
@@ -504,6 +561,56 @@ test('an adjacent exterior slab abutting an underpinned wall is not clipped by t
     resolve: () => undefined,
   })
   expect(partition.sides.some((side) => side.underpinning)).toBe(false)
+})
+
+test('a base plate can close the gap to terrain without adding a solid foundation', () => {
+  const field = createTerrainField({ cols: 5, rows: 4, spacing: 1, origin: [0, 0] })
+  for (let i = 0; i < field.heights.length; i++)
+    field.heights[i] = Math.round((-0.1 * (i % 5)) / field.step)
+  const site = SiteNode.parse({
+    id: 'site_1',
+    children: ['building_1'],
+    terrain: encodeTerrainField(field),
+  })
+  function probe(terrainSkirt: boolean, level = 0) {
+    const plate = SlabNode.parse({
+      id: 'slab_skirt',
+      boundary: 'auto',
+      autoFromWalls: true,
+      plateRole: 'base',
+      parentId: 'level_1',
+      terrainSkirt,
+      elevation: 0.05,
+      thickness: 0.05,
+      foundation: { type: 'none' },
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 3],
+        [0, 3],
+      ],
+    })
+    const ctx = context([plate])
+    const resolve = ctx.resolve
+    ctx.resolve = <N = AnyNode>(id: AnyNodeId) => (id === site.id ? (site as N) : resolve<N>(id))
+    const group = buildSlabGeometry(
+      plate,
+      { ...ctx, parent: { ...ctx.parent!, level } as AnyNode },
+      'rendered',
+      false,
+    )
+    group.updateMatrixWorld(true)
+    return (x: number) =>
+      new Raycaster(new Vector3(x, -0.15, -1), new Vector3(0, 0, 1), 0, 1.01)
+        .intersectObject(group, true)
+        .map((hit) => hit.object.userData.slotId)
+  }
+  expect(probe(false)(3)).toEqual([])
+  expect(probe(true, 1)(3)).toEqual([])
+  const cast = probe(true)
+  expect(cast(1)).toEqual([])
+  expect(cast(3)).toContain('edge')
+  expect(cast(3)).not.toContain('foundation')
 })
 
 test('fillToTerrain underpinning clips both flat and sloped lower terrain skirts even 0.1 mm inside face tolerance', () => {

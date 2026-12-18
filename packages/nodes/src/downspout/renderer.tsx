@@ -45,9 +45,10 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const overrides = useLiveNodeOverrides(
     (s) => s.get(storeNode.id as AnyNodeId) as Partial<DownspoutNode> | undefined,
   )
-  const node: DownspoutNode = overrides
-    ? ({ ...storeNode, ...overrides } as DownspoutNode)
-    : storeNode
+  const node = useMemo(
+    () => (overrides ? { ...storeNode, ...overrides } : storeNode),
+    [storeNode, overrides],
+  )
 
   const gutter = useScene((s) =>
     node.gutterId ? (s.nodes[node.gutterId as AnyNodeId] as GutterNode | undefined) : undefined,
@@ -57,11 +58,10 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       ? (s.get(node.gutterId as AnyNodeId) as Partial<GutterNode> | undefined)
       : undefined,
   )
-  const effectiveGutter: GutterNode | undefined = gutter
-    ? gutterOverrides
-      ? ({ ...gutter, ...gutterOverrides } as GutterNode)
-      : gutter
-    : undefined
+  const effectiveGutter = useMemo(
+    () => (gutter && gutterOverrides ? { ...gutter, ...gutterOverrides } : gutter),
+    [gutter, gutterOverrides],
+  )
 
   const segment = useScene((s) =>
     effectiveGutter?.roofSegmentId
@@ -73,26 +73,17 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       ? (s.get(effectiveGutter.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
       : undefined,
   )
-  const effectiveSegment: RoofSegmentNode | undefined = segment
-    ? segmentOverrides
-      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
-      : segment
-    : undefined
+  const effectiveSegment = useMemo(
+    () => (segment && segmentOverrides ? { ...segment, ...segmentOverrides } : segment),
+    [segment, segmentOverrides],
+  )
 
-  const outletsKey = effectiveGutter ? JSON.stringify(effectiveGutter.outlets) : undefined
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const routing = useMemo(
     () =>
       effectiveGutter && effectiveSegment
         ? computeDownspoutRouting(effectiveGutter, effectiveSegment, node.outletId)
         : null,
-    [
-      effectiveGutter?.profile,
-      effectiveGutter?.size,
-      outletsKey,
-      effectiveSegment?.overhang,
-      node.outletId,
-    ],
+    [effectiveGutter, effectiveSegment, node.outletId],
   )
 
   const outlet = useMemo(
@@ -110,7 +101,6 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const trimKey = segmentTrimKey(effectiveSegment)
   const hasTrim = segmentHasTrim(effectiveSegment)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const plainResult = useMemo(
     () =>
       buildPlainDownspoutGeometry({
@@ -129,27 +119,14 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
             : {}),
         },
       }),
-    [
-      node.length,
-      node.diameter,
-      node.standoff,
-      node.shape,
-      node.strapStyle,
-      node.strapSpacing,
-      node.terminal,
-      routing,
-      hasTrim ? pose?.position[0] : 0,
-      hasTrim ? pose?.position[1] : 0,
-      hasTrim ? pose?.position[2] : 0,
-      hasTrim ? pose?.rotationY : 0,
-      trimKey,
-    ],
+    [node, routing, trimKey, hasTrim, effectiveSegment, effectiveGutter, outlet],
   )
 
   const geometry = usePlainPartBuffer(plainResult.parts[0])
+  const { slots, material: finish, materialPreset } = node
   const materialSlots = useMemo(
-    () => downspoutMaterialSlots(node),
-    [node.slots?.surface, node.material, node.materialPreset],
+    () => downspoutMaterialSlots({ slots, material: finish, materialPreset }),
+    [slots, finish, materialPreset],
   )
   const [material] = usePlainSlotMaterials(materialSlots, {
     materials: sceneMaterials,

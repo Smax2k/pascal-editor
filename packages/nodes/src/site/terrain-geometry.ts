@@ -233,6 +233,36 @@ export function terrainBlockBase(field: TerrainField): number {
 }
 
 /**
+ * Presentation only. Join the exact perimeter samples of the *rectangular*
+ * field to the backdrop, without a vertical plinth at the property line.
+ * The surrounding area is drawn in a separate colour. It is never part of
+ * the survey, the support surface, the terrain queries or the exported mesh.
+ */
+export function terrainSurround(field: TerrainField) {
+  const count = perimeterCount(field)
+  const positions = new Float32Array(count * 6)
+  const normals = new Float32Array(count * 6)
+  const indices = new Uint32Array(count * 6)
+  const bottom = terrainBlockBase(field) - 0.03
+  for (let i = 0; i < count; i++) {
+    const { col, row } = boundarySample(field, i)
+    const x = field.origin[0] + col * field.spacing
+    const z = field.origin[1] + row * field.spacing
+    const outerX = x + 24 * ((2 * col) / (field.cols - 1) - 1)
+    const outerZ = z + 24 * ((2 * row) / (field.rows - 1) - 1)
+    positions.set([x, heightAtSample(field, col, row), z, outerX, bottom, outerZ], i * 6)
+    // At an oblique lot edge the rectangular field continues outside
+    // the parcel. Match the normals there and ease into the flat horizon.
+    normals.set(normalAt(field, x, z), i * 6)
+    normals[i * 6 + 4] = 1
+    const a = i * 2,
+      b = ((i + 1) % count) * 2
+    indices.set([a, b, a + 1, a + 1, b, b + 1], i * 6)
+  }
+  return { positions, normals, indices }
+}
+
+/**
  * The lot's property line as the skirt walks it: counter-clockwise in x, z (the
  * field perimeter's own direction, so one winding and one normal formula serve
  * both), a point at least every half grid cell so the top edge follows the

@@ -8,7 +8,7 @@ import {
 import * as THREE from 'three'
 import { getRoofTopSurfaceY } from '../shared/roof-surface'
 
-const ARC_SEGS = 16
+const ARC_SEGS = 32
 const SHINGLED_TAB_SIZE = 0.3
 const DEFAULT_RIDGE_VENT_LENGTH = 2
 const DEFAULT_RIDGE_VENT_WIDTH = 0.3
@@ -43,16 +43,8 @@ type RidgeVentEndTaper = {
 }
 
 /**
- * Pure builder for the ridge vent mesh. Each style is a peaked **band** of
- * constant thickness `t` that drapes over the ridge like a real ridge cap:
- * a shaped top surface, a parallel underside offset down by `t`, visible
- * eave thickness faces along both edges, and end caps.
- *
- * This is the middle ground between the two earlier extremes — the original
- * was a paper-thin shell (no perceptible thickness), then a flat-bottomed
- * solid (read as a closed box). The band keeps the V / arched cap silhouette
- * and the open underside (so it sits astride the ridge) while showing real
- * thickness at the eaves and ends.
+ * The underside follows the roof. Height is measured above the intersection
+ * of the two slopes, not above the lower edges of the cap.
  *
  *  - `standard`: smooth rounded arch
  *  - `shingled`: angular peak with raised shingle-course ridges across the top
@@ -71,7 +63,7 @@ export function buildRidgeVentGeometry(
   const halfW = width / 2
   // Band thickness. Generous enough to read as a solid cap; the eave faces
   // are `t` tall, which is the depth the user actually sees from the side.
-  const t = Math.max(0.02, h * 0.4)
+  const t = Math.min(h * 0.8, Math.max(0.02, h * 0.4))
 
   const centerX = finiteNumber(node.position?.[0], 0)
   const centerZ = finiteNumber(node.position?.[2], 0)
@@ -103,12 +95,24 @@ export function buildRidgeVentGeometry(
   const ridgeY = surfaceYAt(0, 0)
   const seatYAt = (x: number, z: number) => (segment ? surfaceYAt(x, z) - ridgeY : 0)
 
+  const aligned = segment?.roofType === 'gable' && Math.abs(centerZ) < 1e-6 && Math.abs(sinR) < 1e-6
+  const joint = h * 0.06
+  const rounded = aligned && node.style === 'standard'
   const top =
     node.style === 'metal'
       ? metalTop(halfW, h, t)
       : node.style === 'shingled'
-        ? shingledTop(halfW, h, t)
-        : standardTop(halfW, h, t)
+        ? shingledTop(halfW, aligned ? h - joint : h, t)
+        : standardTop(halfW, h, t, rounded ? seatYAt : undefined)
+  // The supporting planes meet along z=0. Bridging that crease with one
+  // quad buries the centre of a flat seam in the deck, especially on steep
+  // gables. Keep the outside of the seam level and split its underside.
+  if (aligned && node.style !== 'standard') {
+    const i = top.length / 2
+    const height = top[i]![1]
+    for (const p of [top[i - 1]!, top[i]!]) p[1] = height - seatYAt(0, p[0])
+    top.splice(i, 0, [0, height])
+  }
   const supportLine = segment ? getSupportLineForVent(segment, node) : null
   const endTaper = getRidgeVentEndTaper(supportLine, width, h)
 
@@ -116,10 +120,21 @@ export function buildRidgeVentGeometry(
   const normals: number[] = []
   const uvs: number[] = []
 
-  buildBand(positions, normals, uvs, top, seatYAt, -halfLen, halfLen, node.endCaps, endTaper)
+  buildBand(
+    positions,
+    normals,
+    uvs,
+    top,
+    seatYAt,
+    -halfLen,
+    halfLen,
+    node.endCaps,
+    endTaper,
+    rounded ? { rise: h - t - seatYAt(0, halfW), recess: Math.min(0.006, t * 0.3) } : null,
+  )
 
   if (node.style === 'shingled') {
-    addShingledTabs(positions, normals, uvs, -halfLen, halfLen, top, h, seatYAt, endTaper)
+    addShingledTabs(positions, normals, uvs, -halfLen, halfLen, top, joint, seatYAt, endTaper)
   }
 
   const geometry = buildBufferGeometry(positions, normals, uvs)
@@ -193,17 +208,21 @@ function getDutchTopRidgeSupport(
 }
 
 // ─── Top profiles (open polylines eave → peak → eave, in [z, y]) ─────────
-// Eaves sit at y = t so that the underside (top − t) lands on y = 0 at the
-// eaves, seating the cap on the roof while leaving a peaked void beneath.
-
-// Smooth rounded arch.
-function standardTop(halfW: number, h: number, t: number): ProfilePoint[] {
+// Store clearance above the local seat. A constant added to the sloping
+// planes would reproduce their point right through the crown of the arch.
+function standardTop(
+  halfW: number,
+  h: number,
+  t: number,
+  seat?: (x: number, z: number) => number,
+): ProfilePoint[] {
   const pts: ProfilePoint[] = []
+  const spring = t + (seat?.(0, halfW) ?? 0)
   for (let i = 0; i <= ARC_SEGS; i++) {
-    const frac = i / ARC_SEGS
-    const z = -halfW + frac * 2 * halfW
-    const y = t + (h - t) * Math.sin(frac * Math.PI)
-    pts.push([z, y])
+    const theta = (i / ARC_SEGS - 0.5) * Math.PI
+    const z = halfW * Math.sin(theta)
+    const y = spring + (h - spring) * Math.cos(theta)
+    pts.push([z, y - (seat?.(0, z) ?? 0)])
   }
   return pts
 }
@@ -235,6 +254,23 @@ function metalTop(halfW: number, h: number, t: number): ProfilePoint[] {
 
 // ─── Band assembly ───────────────────────────────────────────────────────
 
+// Shallow joints between half-round units. Divide the full length evenly so
+// there is no short offcut or gap at the verge. The grooves are part of the
+// sweep: no separate meshes or extra height beyond the specified envelope.
+function roundStations(start: number, end: number, recess: number) {
+  const count = clamp(Math.round((end - start) / 0.4), 1, 256)
+  const step = (end - start) / count
+  const stations = new Map<number, number>([[start, 0]])
+  for (let i = 1; i < count; i++) {
+    const x = start + i * step
+    stations.set(x - 0.009, 0)
+    stations.set(x, -recess)
+    stations.set(x + 0.004, 0)
+  }
+  stations.set(end, 0)
+  return stations
+}
+
 function buildBand(
   positions: number[],
   normals: number[],
@@ -245,19 +281,23 @@ function buildBand(
   endX: number,
   withCaps: boolean,
   endTaper: RidgeVentEndTaper | null = null,
+  arch: { rise: number; recess: number } | null = null,
 ): void {
   const n = top.length
   const halfWidth = getProfileHalfWidth(top)
-  const stations = getRidgeVentSweepStations(startX, endX, endTaper)
+  const grooves = arch ? roundStations(startX, endX, arch.recess) : null
+  const stations = grooves ? [...grooves.keys()] : getRidgeVentSweepStations(startX, endX, endTaper)
   const scaledZAt = (x: number, z: number): number =>
     z * getProfileScaleAtX(x, startX, endX, halfWidth, endTaper)
   const seatAt = (x: number, z: number): number => seatYAt(x, scaledZAt(x, z))
-  const topAt = (x: number, z: number, capY: number): number => seatAt(x, z) + capY
+  const topAt = (x: number, z: number, capY: number): number =>
+    seatAt(x, z) + capY + (grooves?.get(x) ?? 0)
 
   // Top surface + underside, swept along the ridge length.
   for (let station = 0; station < stations.length - 1; station += 1) {
     const x0 = stations[station]!
     const x1 = stations[station + 1]!
+    const slope = grooves ? (grooves.get(x1)! - grooves.get(x0)!) / (x1 - x0) : 0
     for (let i = 0; i < n - 1; i++) {
       const [z0, capY0] = top[i]!
       const [z1, capY1] = top[i + 1]!
@@ -275,6 +315,20 @@ function buildBand(
         [x0, topAt(x0, z1, capY1), x0z1],
         [0, 1, 0],
       )
+      // Analytic normals keep light continuous through the crown, with a
+      // sharp crease only at the two rims of each transverse joint.
+      if (arch) {
+        for (let j = normals.length - 18; j < normals.length; j += 3) {
+          const sin = clamp(positions[j + 2]! / halfWidth, -1, 1)
+          const ny = halfWidth * Math.sqrt(1 - sin * sin)
+          const nx = -slope * ny
+          const nz = arch.rise * sin
+          const length = Math.hypot(nx, ny, nz) || 1
+          normals[j] = nx / length
+          normals[j + 1] = ny / length
+          normals[j + 2] = nz / length
+        }
+      }
       pushQuad(
         positions,
         normals,
@@ -387,14 +441,13 @@ function addShingledTabs(
   startX: number,
   endX: number,
   top: ProfilePoint[],
-  h: number,
+  ridgeH: number,
   seatYAt: (x: number, z: number) => number,
   endTaper: RidgeVentEndTaper | null = null,
 ): void {
   const totalLen = endX - startX
   const numTabs = Math.max(2, Math.round(totalLen / SHINGLED_TAB_SIZE))
   const tabLen = totalLen / numTabs
-  const ridgeH = h * 0.06
   const ridgeD = Math.min(0.01, tabLen * 0.15)
 
   for (let tab = 1; tab < numTabs; tab++) {
@@ -405,26 +458,31 @@ function addShingledTabs(
       const [z1, capY1] = top[i + 1]!
       const y0 = seatYAt(x, z0) + capY0
       const y1 = seatYAt(x, z1) + capY1
-      const dz = z1 - z0
-      const dy = y1 - y0
-      const len = Math.sqrt(dz * dz + dy * dy) || 1
-      const nz = -dy / len
-      const ny = dz / len
-      const r0y = y0 + ny * ridgeH
-      const r0z = z0 + nz * ridgeH
-      const r1y = y1 + ny * ridgeH
-      const r1z = z1 + nz * ridgeH
+      // Vertically offset adjacent faces by the same amount so the fold is
+      // continuous, including across the crest. Close the top of each joint.
+      const r0y = y0 + ridgeH
+      const r1y = y1 + ridgeH
       const backX = x - ridgeD
       const by0 = seatYAt(backX, z0) + capY0
       const by1 = seatYAt(backX, z1) + capY1
-      const br0y = by0 + ny * ridgeH
-      const br1y = by1 + ny * ridgeH
+      const br0y = by0 + ridgeH
+      const br1y = by1 + ridgeH
       pushQuad(
         positions,
         normals,
         uvs,
-        [x, r0y, r0z],
-        [x, r1y, r1z],
+        [x, r0y, z0],
+        [x, r1y, z1],
+        [backX, br1y, z1],
+        [backX, br0y, z0],
+        [0, 1, 0],
+      )
+      pushQuad(
+        positions,
+        normals,
+        uvs,
+        [x, r0y, z0],
+        [x, r1y, z1],
         [x, y1, z1],
         [x, y0, z0],
         [1, 0, 0],
@@ -433,12 +491,28 @@ function addShingledTabs(
         positions,
         normals,
         uvs,
-        [backX, br0y, r0z],
-        [backX, br1y, r1z],
+        [backX, br0y, z0],
+        [backX, br1y, z1],
         [backX, by1, z1],
         [backX, by0, z0],
         [-1, 0, 0],
       )
+      if (i === 0 || i === top.length - 2) {
+        const left = i === 0
+        const z = left ? z0 : z1
+        const y = left ? y0 : y1
+        const by = left ? by0 : by1
+        pushQuad(
+          positions,
+          normals,
+          uvs,
+          [x, y, z],
+          [x, y + ridgeH, z],
+          [backX, by + ridgeH, z],
+          [backX, by, z],
+          [0, 0, left ? -1 : 1],
+        )
+      }
     }
   }
 }

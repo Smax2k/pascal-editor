@@ -339,7 +339,7 @@ describe('author_scene (MCP)', () => {
     ])
     expect(report.green).toBe(false)
     expect(report.warnings).toEqual([])
-    expect(report.defaults).toContain('door s/0: handle set opposite the hinge (left)')
+    expect(report.defaults).toContain('door s/0: handle set opposite the hinge (right)')
     expect(report.snapped).toEqual([{ id: 'w', end: 'end', movedM: 0.1 }])
     expect(report.notes).toContain('The rug was left out.')
     // Two artifacts per module (GLB + code): three items, the round window and the ceiling point
@@ -365,7 +365,10 @@ describe('author_scene (MCP)', () => {
     expect(round.width).toBeCloseTo(0.88, 2)
     const door = await node(report.ids['s/0']!)
     expect(door.segments).toHaveLength(1)
-    expect([door.hingesSide, door.handleSide]).toEqual(['right', 'left'])
+    // The south wall runs east to west. Its back-facing door turns the
+    // local left hinge onto the wall's end jamb requested by the payload.
+    expect(Math.cos(door.rotation[1])).toBeCloseTo(-1)
+    expect([door.hingesSide, door.handleSide]).toEqual(['left', 'right'])
     const trim = await node(report.ids.skirting!)
     expect(trim.parentId).toBe(report.ids.s)
     expect(trim.side).toBe('front')

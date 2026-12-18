@@ -313,9 +313,17 @@ export function zoneNetFloorArea(
   zone: Pick<ZoneNode, 'polygon' | 'holes' | 'parentId'>,
   sceneNodes: Readonly<Record<string, AnyNode>>,
 ): number {
+  return area(zoneNetFootprint(zone, sceneNodes))
+}
+
+/** Place plan labels on the same clear floor used in the schedule, away from stairwells. */
+export function zoneNetFootprint(
+  zone: Pick<ZoneNode, 'polygon' | 'holes' | 'parentId'>,
+  sceneNodes: Readonly<Record<string, AnyNode>>,
+): Polygon[] {
   const footprint = { outer: zone.polygon, holes: zone.holes ?? [] }
   const levelId = zone.parentId
-  if (!levelId) return area([footprint])
+  if (!levelId) return [footprint]
   const levelNodes = Object.values(sceneNodes).filter((node) => node?.parentId === levelId)
   const walls = levelNodes.filter((node): node is WallNode => node.type === 'wall')
   const cuts: Polygon[] = []
@@ -339,7 +347,7 @@ export function zoneNetFloorArea(
     }
   }
   const removed = union([...levelWallCover(walls), ...cuts])
-  return area(difference(footprint, removed))
+  return difference(footprint, removed)
 }
 
 export function deriveZoneQuantityReport(

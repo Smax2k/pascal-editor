@@ -2,6 +2,17 @@ import type { DoorNode, DoorType } from '../schema/nodes/door'
 
 export const SECTIONAL_GARAGE_RENDER_OPEN_SCALE = 0.88
 
+/** Match the requested wall face even when a door faces the back of its host. */
+export function placementSwing(
+  door: Pick<DoorNode, 'doorType' | 'swingDirection'>,
+  rotationY: number,
+  side: 'front' | 'back',
+): DoorNode['swingDirection'] {
+  if (door.doorType?.startsWith('garage-')) return door.swingDirection
+  const facing = Math.cos(rotationY) >= 0 ? 'front' : 'back'
+  return facing === side ? 'inward' : 'outward'
+}
+
 export function clampDoorOperationState(value: number | undefined) {
   return Math.max(0, Math.min(1, value ?? 0))
 }

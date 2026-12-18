@@ -4,7 +4,7 @@ import {
   type RoofSegmentNode,
 } from '../schema/nodes/roof-segment'
 import type { RoofEaveCut } from '../schema/nodes/roof-types'
-import { LUMBER_DEPTH } from './build-up'
+import { LUMBER_DEPTH } from './lumber-depth'
 
 const inches = (value: number) => value * 0.0254
 

@@ -10,12 +10,7 @@ import {
 import type { NodeEditContribution } from '../definition-contributions'
 import { surfacePaintCapability } from '../shared/surface-paint'
 import { downspoutParametrics } from './parametrics'
-import {
-  computeDownspoutPath,
-  downspoutPipeDims,
-  effectiveWallJog,
-  resolveDownspoutRouting,
-} from './routing'
+import { downspoutMeshPath, downspoutPipeDims, resolveDownspoutRouting } from './routing'
 import type { DownspoutNode } from './schema'
 
 // Mirrors the parametric `min`s so handle drags can't shrink the pipe
@@ -68,11 +63,7 @@ function downspoutLengthHandle(): HandleDescriptor<DownspoutNodeType> {
     placement: {
       position: (n, scene) => {
         const routing = resolveDownspoutRouting(n, scene)
-        const path = computeDownspoutPath(
-          n.length,
-          effectiveWallJog(n, routing),
-          (n.terminal ?? 'splash') !== 'straight',
-        )
+        const path = downspoutMeshPath(n, routing)
         const halfZ = downspoutPipeDims(n, routing).halfZ
         const y = Math.min(path.wallRunTopY, path.wallRunBottomY + CUBE_LIFT)
         return [0, y, path.wallRunZ + halfZ + LENGTH_HANDLE_PAD]

@@ -76,6 +76,12 @@ export const doorDetailFields = {
     .enum(['patio', 'bypass'])
     .optional()
     .describe('Sliding family: patio (default) or two-track bypass closet.'),
+  slidingTracks: z
+    .union([z.literal(2), z.literal(3), z.literal(4)])
+    .optional()
+    .describe(
+      'Parallel sliding tracks, at most the panel count. One track per panel stacks all panels at one end. Omit for the standard layout.',
+    ),
   slideDirection: z.enum(['left', 'right']).optional(),
 }
 

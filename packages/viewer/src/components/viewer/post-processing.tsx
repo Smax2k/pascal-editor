@@ -197,8 +197,12 @@ function sanitizeOutlineObjects(objects: Object3D[]) {
 const PostProcessingPasses = ({
   hoverStyles = DEFAULT_HOVER_STYLES,
   disablePostFx = false,
+  stableProjection = false,
+  onRenderError,
 }: {
   hoverStyles?: HoverStyles
+  stableProjection?: boolean
+  onRenderError?: (cause: unknown) => void
   /** Host-controlled equivalent of `?disable=postFx` — see the Viewer prop. */
   disablePostFx?: boolean
 }) => {
@@ -420,10 +424,15 @@ const PostProcessingPasses = ({
     // and a display-space vignette. Ink edges belong to the monochrome appearance only.
     const daylight = isDaylight(atmosphere)
     renderer.toneMapping = daylight ? NeutralToneMapping : ACESFilmicToneMapping
+    // TRAANode owns camera.view and clears it after each frame. A host that
+    // aligns DOM annotations with an off-axis view needs the same projection
+    // before, during and after rendering. GTAO requires single-sampled depth.
     const aoTier =
-      ambientOcclusion && !perfDisable.ao && renderQuality !== 'low' ? renderQuality : null
-    const temporalAA = !transparentBackground && renderQuality !== 'low'
-    const fxaaEnabled = !transparentBackground && renderQuality === 'low'
+      !stableProjection && ambientOcclusion && !perfDisable.ao && renderQuality !== 'low'
+        ? renderQuality
+        : null
+    const temporalAA = !stableProjection && !transparentBackground && renderQuality !== 'low'
+    const fxaaEnabled = !stableProjection && !transparentBackground && renderQuality === 'low'
     const bloomEnabled = daylight && !transparentBackground && renderQuality === 'high'
     const outlineEnabled = !perfDisable.outline
     const inkEnabled = !daylight && edges !== 'off'
@@ -504,10 +513,16 @@ const PostProcessingPasses = ({
       // not AO is enabled. The AO branch below rebuilds this
       // composite with the zone tint kept out of the AO (no double-add).
       const zoneRgb = daylight ? zonePass.rgb.mul(exposureInverse) : zonePass.rgb
-      let sceneColor = vec4(
-        add(scenePassColor.rgb, zoneRgb),
-        contentAlpha,
-      ) as unknown as ReturnType<typeof vec4>
+      // MSAA resolves against transparent black. Its RGB already includes
+      // coverage, whereas the backdrop mix below expects straight colour.
+      // Applying coverage twice leaves a dark seam even where the horizon
+      // and the sky have exactly the same radiance.
+      const sceneRgb = stableProjection
+        ? scenePassColor.rgb.div(hasGeometry.max(tslFloat(0.00001)))
+        : scenePassColor.rgb
+      let sceneColor = vec4(add(sceneRgb, zoneRgb), contentAlpha) as unknown as ReturnType<
+        typeof vec4
+      >
 
       // Scene depth is shared by AO, ink, and outlines.
       // The normal MRT is only built when the medium AO, TRAA or ink needs it.
@@ -816,6 +831,7 @@ const PostProcessingPasses = ({
     atmosphere,
     camera,
     disablePostFx,
+    stableProjection,
     disposePipeline,
     hoverHiddenColor,
     hoverPulseMix,
@@ -933,6 +949,7 @@ const PostProcessingPasses = ({
         renderDirect(renderer, scene, camera)
       } catch (fallbackError) {
         console.error('[viewer/post-processing] Fallback render failed.', fallbackError)
+        onRenderError?.(fallbackError)
       }
       return
     }
@@ -942,8 +959,11 @@ const PostProcessingPasses = ({
     try {
       // Clear alpha=0 so background pixels in the output MRT attachment (index 0) get a=0,
       // making scenePassColor.a a reliable geometry mask (geometry pixels write a=1 via output node).
-      ;(renderer as any).setClearAlpha(0)
-      advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
+      if (stableProjection) (renderer as any).setClearColor(0, 0)
+      else (renderer as any).setClearAlpha(0)
+      advanceTemporalTail(
+        !stableProjection && !transparentBackground && renderQuality !== 'low' ? 32 : 0,
+      )
       pipeline.render()
     } catch (error) {
       hasPipelineErrorRef.current = true

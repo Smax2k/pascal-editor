@@ -51,6 +51,9 @@ export const SlabNode = BaseNode.extend({
   recessed: z.boolean().default(false),
   recessedRimElevation: z.number().finite().optional(),
   fillToTerrain: z.boolean().optional(),
+  // A base plate's legacy fillToTerrain is migrated to a solid foundation.
+  // An indicative edge extension is presentation only, never a support.
+  terrainSkirt: z.boolean().optional(),
   boundary: z.literal('auto').optional(),
   support: z.literal('open').optional(),
   plateRole: z.enum(['base', 'platform', 'sunken']).optional(),
@@ -81,6 +84,7 @@ export const SlabNode = BaseNode.extend({
   - recessed: open recess (pool) whose floor sits at elevation
   - recessedRimElevation: optional rim anchor for a raised/lowered recess; absent means the level plane
   - fillToTerrain: manual slabs only; extends a solid slab's perimeter downward to terrain without changing its flat top or authored thickness
+  - terrainSkirt: draw the exposed ground-floor plate edge down to terrain without changing the authored thickness, floor elevation or foundation
   - autoFromWalls: whether the slab is automatically generated from a closed wall loop
   - surfaceScript: a three.js module that builds a standalone slab's surface finish (decking, tiles, paving) for its polygon, drawn over its top; it owns the surface's colours. A room's floor plate has none: its room's floor.script builds there
   `,

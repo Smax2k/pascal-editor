@@ -1,4 +1,5 @@
-import type { GutterNode } from '@pascal-app/core'
+import type { DownspoutNode } from '../../schema/nodes/downspout'
+import type { GutterNode } from '../../schema/nodes/gutter'
 
 /**
  * Shared outlet/profile geometry constants + math used by the gutter
@@ -18,6 +19,9 @@ export const OUTLET_WALL_THICKNESS = 0.003
 // floor. 6 cm reads as "drop outlet" without poking conspicuously far
 // below the eave; the downspout slip-fits up into this collar.
 export const OUTLET_STUB_LENGTH = 0.06
+
+// Footprint used by both the terrain samples and the rendered splash block.
+export const DOWNSPOUT_SPLASH = { width: 0.22, length: 0.34, thickness: 0.05 } as const
 
 /**
  * Z (outward) coordinate of the trough floor's midpoint per profile —
@@ -70,4 +74,26 @@ export function outletDims(shape: OutletShape, nominalDiameter: number): OutletD
   const half = Math.max(0.01, nominalDiameter / 2)
   if (shape === 'round') return { shape, halfX: half, halfZ: half }
   return { shape, halfX: half, halfZ: half * RECT_OUTLET_DEPTH_RATIO }
+}
+
+// Slip-fit clearance at the collar. An intentionally different pipe keeps
+// its specified size. The terrain probe uses the very same pipe as the mesh.
+function nestUnder(half: number, collar: number | undefined): number {
+  return collar !== undefined && Math.abs(half - collar) < 0.002
+    ? Math.max(0.005, collar - 0.0005)
+    : half
+}
+
+export function downspoutPipeDims(
+  node: Pick<DownspoutNode, 'diameter' | 'shape'>,
+  routing?: { shape: OutletShape; collarHalfX: number; collarHalfZ: number } | null,
+): OutletDims {
+  const shape = node.shape && node.shape !== 'auto' ? node.shape : (routing?.shape ?? 'round')
+  const dims = outletDims(shape, node.diameter)
+  if (!routing) return dims
+  return {
+    shape,
+    halfX: nestUnder(dims.halfX, routing.collarHalfX),
+    halfZ: nestUnder(dims.halfZ, routing.collarHalfZ),
+  }
 }

@@ -444,7 +444,11 @@ export function getRoofModuleFaces(input: {
   const e4 = v(-input.w / 2, input.wh, -input.d / 2)
 
   const faces: RoofShapeFaceVertex[][] = []
-  faces.push([b1, b2, e2, e1], [b2, b3, e3, e2], [b3, b4, e4, e3], [b4, b1, e1, e4], bottom)
+  // A gable cut exactly at the plate has triangular ends and no vertical
+  // skirt. Zero-area quads at its base would introduce invalid CSG normals.
+  if (input.type !== 'gable' || input.wh !== input.baseY || iL || iR || iF || iB)
+    faces.push([b1, b2, e2, e1], [b2, b3, e3, e2], [b3, b4, e4, e3], [b4, b1, e1, e4])
+  faces.push(bottom)
 
   const h = input.wh + Math.max(0.001, input.rh)
 

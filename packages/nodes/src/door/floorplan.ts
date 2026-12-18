@@ -11,6 +11,7 @@ import {
   openingHostFacing,
   readFloorplanContext,
   readFloorplanGeometryMetadata,
+  slidingPanels,
   withFloorplanGeometryMetadata,
 } from '@pascal-app/core'
 import { buildOpeningCasingPlan } from '../shared/opening-casing'
@@ -422,79 +423,64 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
       vectorEffect: 'non-scaling-stroke',
     })
   } else if (isSliding && width > 1e-3) {
-    // Sliding (bypass) door: two panels on parallel tracks that slide
-    // past each other. Each spans a bit over half the opening and they
-    // overlap in the centre, drawn at slightly different depths (one
-    // toward each wall face). A slide arrow shows the direction. Static
-    // regardless of the live open state.
-    const slideSign = node.slideDirection === 'right' ? 1 : -1
-    const panelHalfThick = Math.min(depth * 0.22, 0.03)
-    const panelCount = Math.max(2, Math.min(4, node.leafCount))
-    const panelHalfLen = panelCount === 2 ? width * 0.275 : width / panelCount / 2 + 0.01
-    const panelRect = (centerAlong: number, perpSign: number): [number, number][] => {
-      const rcx = cx + dirX * centerAlong + perpX * panelHalfThick * perpSign
-      const rcz = cz + dirZ * centerAlong + perpZ * panelHalfThick * perpSign
+    // Draw the closed panels even while the live door moves.
+    const facing = openingHostFacing(node)
+    const panels = slidingPanels(node, depth)
+    const directions = new Set<number>()
+    for (const panel of panels) {
+      if (panel.travel) directions.add(facing * Math.sign(panel.travel))
+      const panelHalfLen = panel.width / 2
+      const panelHalfThick = panel.depth / 2
+      const rcx = cx + facing * (dirX * panel.x + perpX * panel.z)
+      const rcz = cz + facing * (dirZ * panel.x + perpZ * panel.z)
       const aX = dirX * panelHalfLen
       const aZ = dirZ * panelHalfLen
       const tX = perpX * panelHalfThick
       const tZ = perpZ * panelHalfThick
-      return [
-        [rcx - aX + tX, rcz - aZ + tZ],
-        [rcx + aX + tX, rcz + aZ + tZ],
-        [rcx + aX - tX, rcz + aZ - tZ],
-        [rcx - aX - tX, rcz - aZ - tZ],
-      ]
-    }
-    const pushPanel = (points: [number, number][]) =>
       children.push({
         kind: 'polygon',
-        points,
+        points: [
+          [rcx - aX + tX, rcz - aZ + tZ],
+          [rcx + aX + tX, rcz + aZ + tZ],
+          [rcx + aX - tX, rcz + aZ - tZ],
+          [rcx - aX - tX, rcz - aZ - tZ],
+        ],
         fill: fillColor,
         stroke: accentColor,
         strokeWidth: showSelectedChrome ? 2 : 1.4,
         vectorEffect: 'non-scaling-stroke',
         strokeLinejoin: 'round',
       })
-    // Left panel toward one face, right panel toward the other; they
-    // overlap across the centre.
-    for (let index = 0; index < panelCount; index++) {
-      const front =
-        node.slidingStyle === 'bypass'
-          ? index % 2 === (panelCount === 3 || slideSign < 0 ? 1 : 0)
-          : panelCount === 4
-            ? index === 1 || index === 2
-            : panelCount === 3
-              ? index === 1
-              : index === (slideSign < 0 ? 1 : 0)
-      pushPanel(panelRect(-halfWidth + (width * (index + 0.5)) / panelCount, front ? 1 : -1))
     }
     // Slide-direction arrow, centred and pushed clear of the wall face
     // so it doesn't overlap the wall or panels.
-    const arrowPerp = -(halfDepth + Math.max(panelHalfThick * 4, halfWidth * 0.22))
+    const arrowPerp = -(halfDepth + Math.max(depth * 0.5, halfWidth * 0.22))
     const arX = cx + perpX * arrowPerp
     const arZ = cz + perpZ * arrowPerp
-    const tipX = arX + dirX * halfWidth * 0.5 * slideSign
-    const tipZ = arZ + dirZ * halfWidth * 0.5 * slideSign
-    const tailX = arX - dirX * halfWidth * 0.5 * slideSign
-    const tailZ = arZ - dirZ * halfWidth * 0.5 * slideSign
-    const headLen = halfWidth * 0.18
-    const headSpread = headLen * 0.6
-    const backX = tipX - dirX * headLen * slideSign
-    const backZ = tipZ - dirZ * headLen * slideSign
-    children.push({
-      kind: 'path',
-      d:
-        `M ${tailX} ${tailZ} L ${tipX} ${tipZ} ` +
-        `M ${backX + perpX * headSpread} ${backZ + perpZ * headSpread} L ${tipX} ${tipZ} ` +
-        `L ${backX - perpX * headSpread} ${backZ - perpZ * headSpread}`,
-      fill: 'none',
-      stroke: accentColor,
-      strokeWidth: showSelectedChrome ? 1.4 : 1,
-      strokeOpacity: 0.85,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      vectorEffect: 'non-scaling-stroke',
-    })
+    for (const slideSign of directions) {
+      const tipX = arX + dirX * halfWidth * 0.5 * slideSign
+      const tipZ = arZ + dirZ * halfWidth * 0.5 * slideSign
+      const tailX = directions.size > 1 ? arX : arX - dirX * halfWidth * 0.5 * slideSign
+      const tailZ = directions.size > 1 ? arZ : arZ - dirZ * halfWidth * 0.5 * slideSign
+      const headLen = halfWidth * 0.18
+      const headSpread = headLen * 0.6
+      const backX = tipX - dirX * headLen * slideSign
+      const backZ = tipZ - dirZ * headLen * slideSign
+      children.push({
+        kind: 'path',
+        d:
+          `M ${tailX} ${tailZ} L ${tipX} ${tipZ} ` +
+          `M ${backX + perpX * headSpread} ${backZ + perpZ * headSpread} L ${tipX} ${tipZ} ` +
+          `L ${backX - perpX * headSpread} ${backZ - perpZ * headSpread}`,
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeOpacity: 0.85,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        vectorEffect: 'non-scaling-stroke',
+      })
+    }
   } else if (isPocket && width > 1e-3) {
     // Pocket door: the leaf slides into a cavity inside the wall. Shown
     // open — the leaf is tucked into the wall on the `slideDirection`

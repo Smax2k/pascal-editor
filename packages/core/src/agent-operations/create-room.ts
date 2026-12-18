@@ -32,6 +32,7 @@ type OpeningSpec = Pick<
   | 'transomHeight'
   | 'leafCount'
   | 'slidingStyle'
+  | 'slidingTracks'
   | 'slideDirection'
   | 'windowType'
   | 'columns'

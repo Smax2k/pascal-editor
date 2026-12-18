@@ -24,6 +24,8 @@ import {
   type PlateSurfacePartition,
   type PlateTopCell,
   parseFloorStepRole,
+  parseMaterialColor,
+  parseRoomFinishRole,
   plateDoorwayCuts,
   plateFinishKey,
   plateLevelContext,
@@ -58,6 +60,7 @@ import { type BufferGeometry, Matrix4 } from 'three'
 import { generateFenceSlotGeometries } from '../fence/geometry-parts'
 import { creaseCrossings } from '../site/terrain-drape'
 import { buildDeckMeshParts } from './deck-parts'
+import { SILL_PREFIX, withExteriorSills } from './exterior-sill'
 import { clipPlateTerrainFill, splitPlateFaces, splitSlabFacesByFacing } from './surface-split'
 
 export interface SlabGeometryDeps {
@@ -144,7 +147,14 @@ function slabSlotDescriptor(
     surfaceRole: 'floor',
     materialRef: slotRef,
     presetRef: isSurface ? node.materialPreset : undefined,
-    variant: isSurface && node.materialPreset ? 'opaque-preset' : undefined,
+    variant:
+      isSurface && node.materialPreset
+        ? 'opaque-preset'
+        : node.plateRole === 'base' &&
+            descriptorId === 'surface' &&
+            (!slotRef || parseMaterialColor(slotRef))
+          ? 'junction'
+          : undefined,
     material: isSurface && node.material ? opaqueFrontMaterial(node.material) : undefined,
     defaultRef: slotDefault,
     default: { color: '#e5e5e5', roughness: 0.8, metalness: 0 },
@@ -572,9 +582,12 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
 
     try {
       if (partition) {
-        const cellByRole = new Map(partition.cells.map((cell) => [cell.role, cell]))
-        const levelZones = ctx ? plateLevelContext(ctx.parent, ctx.resolve).zones : []
-        for (const { role, geometry } of splitPlateFaces(merged, partition, node)) {
+        const level = ctx ? plateLevelContext(ctx.parent, ctx.resolve) : undefined
+        const faces =
+          level && node.plateRole === 'base' ? withExteriorSills(partition, level) : partition
+        const cellByRole = new Map(faces.cells.map((cell) => [cell.role, cell]))
+        const levelZones = level?.zones ?? []
+        for (const { role, geometry } of splitPlateFaces(merged, faces, node)) {
           const step = parseFloorStepRole(role)
           const zoneId = step?.zoneId ?? /^edge:(.+)$/.exec(role)?.[1]
           const zone = zoneId ? ctx?.resolve<AnyNode>(zoneId as AnyNodeId) : undefined
@@ -616,7 +629,22 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
           const descriptor = cell
             ? plateCellDescriptor(node, cell, role)
             : slabSlotDescriptor(node, role as SlabSlotId, role)
-          pushSlabRolePart(geometry, role, descriptor)
+          // Read the pattern from the room itself: the cached polygons are
+          // independent of it. Insets, steps and wall caps keep their paint.
+          const room = parseRoomFinishRole(role)
+          if (
+            room &&
+            !room.regionId &&
+            descriptor.materialRef &&
+            !descriptor.materialRef.startsWith('library:')
+          ) {
+            const owner = ctx?.resolve<AnyNode>(room.zoneId as AnyNodeId)
+            const floor = owner?.type === 'zone' ? owner.floor : undefined
+            if (floor?.pattern && !floor.script && floor.finish === descriptor.materialRef)
+              descriptor.variant = `floor-${floor.pattern}`
+          }
+          const paintRole = role.startsWith(SILL_PREFIX) ? role.slice(SILL_PREFIX.length) : role
+          pushSlabRolePart(geometry, paintRole, descriptor)
         }
       } else {
         const { top, side } = splitSlabFacesByFacing(merged)
@@ -629,8 +657,14 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
 
     const foundation = node.plateRole === 'base' && node.foundation?.type === 'solid'
     const outdoor = isOutdoorGroundSlab(node, ctx)
+    const skirt =
+      node.terrainSkirt &&
+      node.plateRole === 'base' &&
+      ctx?.parent?.type === 'level' &&
+      ctx.parent.level === 0 &&
+      node.support !== 'open'
     if (
-      (foundation || outdoor || (!node.plateRole && node.fillToTerrain)) &&
+      (foundation || outdoor || skirt || (!node.plateRole && node.fillToTerrain)) &&
       !node.recessed &&
       !platform &&
       parts.length > 0

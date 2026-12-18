@@ -35,6 +35,7 @@ import {
   createMaterial,
   createMaterialFromPresetRef,
   createSurfaceRoleMaterial,
+  junctionMaterial,
   materialPresetRefSignature,
   type RenderShading,
   registerMaterialCacheCleanup,
@@ -603,7 +604,7 @@ export function getMaterialsForWall(
         : resolvedOverride.visible
     : textures
       ? [
-          wallRoleMaterial,
+          junctionMaterial(wallRoleMaterial),
           resolveWallFaceMaterial(wallNode, 'a', shading, sceneMaterials),
           resolveWallFaceMaterial(wallNode, 'b', shading, sceneMaterials),
           ...finishRefs.map((ref) => resolveWallFinishMaterial(ref, shading, sceneMaterials)),

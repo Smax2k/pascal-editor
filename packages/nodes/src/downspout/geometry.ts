@@ -1,7 +1,6 @@
-import type { DownspoutNode } from '@pascal-app/core'
+import { DOWNSPOUT_SPLASH, type DownspoutNode, type OutletDims } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import type { OutletDims } from '../gutter/profile-geometry'
 import {
   applyCylinderWorldUvs,
   applyPlanarWorldUvs,
@@ -9,12 +8,14 @@ import {
   copyUvToSecondaryChannel,
 } from '../shared/primitive-uv'
 import {
-  computeDownspoutPath,
   type DownspoutPath,
   type DownspoutRouting,
+  downspoutMeshPath,
   downspoutPipeDims,
-  effectiveWallJog,
+  effectiveDownspoutTerminal,
 } from './routing'
+
+export { downspoutMeshPath } from './routing'
 
 /**
  * Downspout pipe builder. The pipe follows a real downspout's path —
@@ -49,9 +50,6 @@ const STRAP_THICKNESS = 0.022
 const STRAP_OVERHANG = 0.014
 // Splash block — a tilted slab on the ground under the mouth that
 // carries water away from the foundation.
-const SPLASH_WIDTH = 0.22
-const SPLASH_LENGTH = 0.34
-const SPLASH_THICKNESS = 0.05
 const SPLASH_TILT = 0.1
 
 export function buildDownspoutGeometry(
@@ -59,13 +57,8 @@ export function buildDownspoutGeometry(
   routing?: DownspoutRouting | null,
 ): THREE.BufferGeometry {
   const dims = downspoutPipeDims(node, routing)
-  const terminal = node.terminal ?? 'splash'
-  // 'straight' runs the pipe to grade with no kickout leg.
-  const pathData = computeDownspoutPath(
-    node.length,
-    effectiveWallJog(node, routing),
-    terminal !== 'straight',
-  )
+  const terminal = effectiveDownspoutTerminal(node)
+  const pathData = downspoutMeshPath(node, routing)
 
   // Drop consecutive duplicates (jog == 0 collapses the elbow; no kick
   // collapses the bottom two) so we never build a zero-length segment.
@@ -93,10 +86,7 @@ export function buildDownspoutGeometry(
   if ((node.strapStyle ?? 'band') !== 'none') {
     for (const strap of buildStraps(pathData, dims, node.strapSpacing ?? 1.8)) pieces.push(strap)
   }
-  if (terminal === 'splash') {
-    const splash = buildSplash(pathData)
-    if (splash) pieces.push(splash)
-  }
+  if (terminal === 'splash' && !pathData.omitSplash) pieces.push(buildSplash(pathData))
 
   const merged = pieces.length === 1 ? pieces[0]! : (mergeGeometries(pieces, false) ?? pieces[0]!)
   if (merged !== pieces[0]) {
@@ -243,12 +233,27 @@ function buildStraps(
  * Tilted slab on the ground under the mouth, extending outward (+Z,
  * away from the wall) so it carries water off from the foundation.
  */
-function buildSplash(path: DownspoutPath): THREE.BufferGeometry | null {
+function buildSplash(path: ReturnType<typeof downspoutMeshPath>): THREE.BufferGeometry {
   const [bx, by, bz] = path.bottom
-  const slab = new THREE.BoxGeometry(SPLASH_WIDTH, SPLASH_THICKNESS, SPLASH_LENGTH).toNonIndexed()
+  const { width, length, thickness } = DOWNSPOUT_SPLASH
+  const slab = new THREE.BoxGeometry(width, thickness, length).toNonIndexed()
   applyPlanarWorldUvs(slab)
+  if (path.seat) {
+    // Keep a draining upper face and seat each underside corner on the
+    // surveyed ground. The bottom vertex ordering is near ±X, then far ±X.
+    const { top, bed } = path.seat
+    const p = slab.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      const far = p.getZ(i) > 0
+      const index = (far ? 2 : 0) + (p.getX(i) > 0 ? 1 : 0)
+      const height = p.getY(i) < 0 ? bed[index]! : top - (far ? length * Math.tan(SPLASH_TILT) : 0)
+      p.setY(i, height)
+    }
+    slab.translate(bx, path.anchor, bz + length / 2)
+    return slab
+  }
   // Tilt the far (+Z) end down so it slopes away from the wall.
   slab.rotateX(SPLASH_TILT)
-  slab.translate(bx, by - SPLASH_THICKNESS / 2, bz + SPLASH_LENGTH / 2)
+  slab.translate(bx, by - thickness / 2, bz + length / 2)
   return slab
 }

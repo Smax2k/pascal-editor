@@ -152,6 +152,8 @@ type ViewerState = {
    * while editing; never persisted, so the viewer app keeps its own mode.
    */
   hideLevelsAboveSelection: boolean
+  /** Cutaway presentations can remove a hidden storey's shadows as well as its colour. */
+  hiddenLevelShadows?: boolean
   /**
    * The levels a construction reveal is playing on (a build, an undo, a move): each shows while its
    * work plays, whatever the level display hides, so the animation is seen. Set by the reveal, never
@@ -187,6 +189,17 @@ type ViewerState = {
   groundWindowVeiled: boolean
   /** The person's choice for the ground over a level below grade. Not persisted. */
   groundMode: GroundMode
+  /** Optional, transient site treatment for a presentation viewer. It does
+   * not alter the surveyed parcel, heights, or authored visibility. */
+  groundPresentation?: {
+    parcel: string
+    surroundings: string
+    boundary: string
+    hidden: boolean
+    /** False for viewers that reveal the substructure by hiding the whole site. */
+    excavation?: boolean
+    contours?: { interval: number; datum: number }
+  }
   setGroundMode: (mode: GroundMode) => void
   /**
    * The scene has a level below grade (the below-grade footprint is not empty): set by the site

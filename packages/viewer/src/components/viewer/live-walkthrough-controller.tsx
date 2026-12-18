@@ -764,6 +764,8 @@ function disposeElevatorColliderMeshes(meshes: ElevatorColliderMesh[]) {
 
 export type LiveWalkthroughControllerProps = {
   speeds?: WalkthroughSpeeds
+  /** Optional start on a selected floor in world metres. An authored spawn still takes precedence. */
+  startAt?: { floor: [number, number, number]; yaw: number } | null
   /** Identification range in metres, independent of the existing 2.5 m activation reach. */
   seeDistance?: number
   /** Freeze movement and look while a host renders a still. */
@@ -795,6 +797,7 @@ export function LiveWalkthroughController(props: LiveWalkthroughControllerProps)
 }
 
 function LiveWalkthroughSession({
+  startAt,
   speeds,
   seeDistance = WALKTHROUGH_SEE_DISTANCE,
   paused = false,
@@ -1397,7 +1400,11 @@ function LiveWalkthroughSession({
   }, [isDroneMode, resolveInteractableTarget])
 
   const placedSpawn = useMemo<FirstPersonSpawn | null>(() => {
-    if (!(placedSpawnNode && placedSpawnNode.type === 'spawn')) return null
+    if (!(placedSpawnNode && placedSpawnNode.type === 'spawn')) {
+      if (!startAt) return null
+      const [x, y, z] = startAt.floor
+      return { position: [x, y + FIRST_PERSON_SPAWN_EYE_HEIGHT, z], yaw: startAt.yaw }
+    }
 
     const spawnObject = sceneRegistry.nodes.get(placedSpawnNode.id)
     if (spawnObject) {
@@ -1423,7 +1430,7 @@ function LiveWalkthroughSession({
       ],
       yaw: placedSpawnNode.rotation,
     }
-  }, [placedSpawnNode])
+  }, [placedSpawnNode, startAt])
 
   useEffect(() => {
     // Drone has no gravity, no floor and no collision, so the BVH collider world

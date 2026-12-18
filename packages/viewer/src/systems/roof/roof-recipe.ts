@@ -11,6 +11,7 @@ import {
   getGlazedRoofFaces,
   getGlazedRoofPieceFaces,
   getGlazedRoofPieces,
+  getPitchedCoverY,
   getRoofModuleFaces,
   getRoofSegmentDeckReach,
   getRoofSegmentSurfaceY,
@@ -40,6 +41,7 @@ import { ADDITION, Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { applyWorldScaleBoxUVs } from '../../lib/box-uv'
 import { ensureRenderableGeometryAttributes, subtractCsgBrush } from '../../lib/csg-utils'
+import { flatDeckFaces } from './flat-deck'
 import {
   ROOF_GABLE_LEFT_MATERIAL_INDEX,
   ROOF_GABLE_RIGHT_MATERIAL_INDEX,
@@ -364,6 +366,27 @@ function buildMergedRoofGeometry(
     output = createDegenerateRoofPlaceholder()
 
     return output
+  }
+
+  if (
+    !framing &&
+    children.length === roofNode.children.length &&
+    children.every((n) => !hasSegmentTrim(n) && !cuts[n.id]?.length)
+  ) {
+    const faces = flatDeckFaces(children)
+    if (faces) {
+      output.dispose()
+      const matrix = composeSegmentWorldMatrix(roofNode.position, roofNode.rotation, [0, 0, 0], 0)
+      const deck = withSegmentUvMatrix(matrix, () =>
+        createGeometryFromFaces(faces, (normal) => (normal.y > 0.5 ? 3 : 1)),
+      )
+      // As on the merged CSG shell: one covering, one finish for soffit and edges.
+      const covering = deck.groups.find((group) => group.materialIndex === 1)!.start
+      deck.clearGroups()
+      deck.addGroup(0, covering, 3)
+      deck.addGroup(covering, deck.index!.count - covering, 1)
+      return deck
+    }
   }
 
   let totalShinSlab: Brush | null = null
@@ -861,6 +884,9 @@ function shouldIncludeRoofSegmentWallShell(
   parentRoof?: RoofNode,
   nodes?: Readonly<Record<string, AnyNode>>,
 ): boolean {
+  // A flush terrace is all deck. The cutter needs non-zero stock, but that
+  // stock is not a heel wall and must never become part of the final shell.
+  if (node.roofType === 'flat' && node.wallHeight === 0) return false
   if (node.wallShell === 'include') return true
   if (node.wallShell === 'omit') return false
   if (node.roofType !== 'shed') return true
@@ -1060,7 +1086,11 @@ function buildSegmentTrimCutBrushes(segment: RoofSegmentNode): Brush[] {
   }
   if (trim.back > 0) {
     const planeZ = -segment.depth / 2 + trim.back
-    const cut = buildTrimCutBrush(minX, maxX, minZ, planeZ + TRIM_CUT_EPSILON, minY, maxY)
+    // At a shed's high abutment the trim is the face of the upper wall.
+    // An extra clearance here would leave a strip of sky at the joint.
+    const gap =
+      segment.roofType === 'shed' && segment.fasciaHighEdge === false ? 0 : TRIM_CUT_EPSILON
+    const cut = buildTrimCutBrush(minX, maxX, minZ, planeZ + gap, minY, maxY)
     if (cut) cuts.push(cut)
   }
 
@@ -1554,27 +1584,36 @@ export function getRoofSegmentBrushes(
     keepBase = false,
   ) => {
     const wV = Math.max(0.01, width + 2 * xExt)
-    const dV = Math.max(0.01, depth + 2 * wExt)
+    let dV = Math.max(0.01, depth + 2 * wExt)
 
     const autoDrop = wExt * tanTheta
-    // Floor every prism at 5 cm so CSG never sees a degenerate volume — by
-    // raising the top, never by sinking the base (the base is the wall top).
-    // One floor for all volumes keeps each cutter level with the shell it carves.
-    // A plate-seated roof (wallHeight 0) is the exception for its sloped deck
-    // volumes: their eave hangs below the plate, and raising it lifted the
-    // whole roof off its walls, so their base sinks instead: under the plate's
-    // plane at their edge too, so a deck's top volume keeps the deck's whole
-    // depth out to the eave (a base 5 cm under its top cut the eave to a 5 cm
-    // edge with the tails hanging under it). `keepBase`: a volume whose base
-    // is its own (a boxed eave's soffit).
+    // Keep 5 cm of cutting stock below the sloped deck even where it
+    // crosses the plate. A boxed eave's soffit provides its own base.
     const eaveY = wallHeight - autoDrop + vOffset
-    const sinkBase = plateSeated && !onPlate && autoDrop !== 0
-    const whV = sinkBase ? eaveY : Math.max(0.05, eaveY)
+    // A long overhang can cross the plate even with a raised heel. Never
+    // move one face of the deck independently of its covering.
+    const pitched = (roofType === 'gable' || roofType === 'shed') && activeRh > 0
+    const sinkBase = !onPlate && (pitched || (plateSeated && autoDrop !== 0))
+    const flat = roofType === 'flat' && (!onPlate || !plateSeated)
+    let whV = sinkBase || pitched || flat ? eaveY : Math.max(0.05, eaveY)
 
     let rhV = activeRh
     if (activeRh > 0) {
       rhV = activeRh + autoDrop
       if (roofType === 'shed') rhV = activeRh + 2 * autoDrop
+    }
+
+    // Where the slope meets the plate the end wall becomes a triangle.
+    // Raising its eaves to make a prism would push the whole wall through
+    // the roof. Intersect the two planes and omit the zero-height faces.
+    const triangular = pitched && onPlate && whV <= baseY && whV + rhV > baseY
+    let offsetZ = 0
+    if (triangular) {
+      // Only the low edge of a shed moves. Keep the high wall at -dV/2.
+      if (roofType === 'shed') offsetZ = (whV - baseY) / (2 * tanTheta)
+      rhV += whV - baseY
+      whV = baseY
+      dV = ((roofType === 'shed' ? 1 : 2) * rhV) / tanTheta
     }
 
     const safeBaseY =
@@ -1602,7 +1641,7 @@ export function getRoofSegmentBrushes(
       dutchTopRakeThickness: node.dutchTopRakeThickness,
       conicalStartAngle: conicalCoverage.startAngle,
       conicalSweepAngle: conicalCoverage.sweepAngle,
-    }).map((face) => face.map((point) => new THREE.Vector3(point.x, point.y, point.z)))
+    }).map((face) => face.map((point) => new THREE.Vector3(point.x, point.y, point.z + offsetZ)))
     return createGeometryFromFaces(faces, materialRule ?? matIndex)
   }
 
@@ -2076,14 +2115,31 @@ function buildRoofSegmentGeometry(
     ensureRenderableGeometryAttributes(result)
     return result
   }
+  // On a standalone gable the rake boards meet the deck along the same
+  // inclined plane for several metres. Boolean union against that shared
+  // plane can create a sliver extending past the apex. Append the actual
+  // boards after the shell, as for Dutch rakes. Leave boards in the CSG
+  // pipeline wherever another segment, a trim or an opening can cut them.
+  const fascia = wearsFascia(node, parentRoof, nodes)
+  const separateBoards =
+    fascia &&
+    node.roofType === 'gable' &&
+    !hasSegmentTrim(node) &&
+    (parentRoof?.children.length ?? 0) <= 1 &&
+    !options.cuts?.[node.id]?.length
   const brushes = withSegmentUvMatrix(segmentWorldMatrix, () =>
     getRoofSegmentBrushes(node, {
-      fascia: wearsFascia(node, parentRoof, nodes),
+      fascia: fascia && !separateBoards,
       framing: options.framing ? roofFramingDepth(node) : 0,
     }),
   )
   if (!brushes) {
     throw new Error('Unable to build roof segment')
+  }
+  if (separateBoards) {
+    brushes.rakeBoards = withSegmentUvMatrix(segmentWorldMatrix, () =>
+      buildFasciaBoards(node, getRoofSegmentDeckReach(node), roofSegmentEaveProfile(node), null),
+    )
   }
 
   if (nodes) {
@@ -3521,9 +3577,9 @@ function classifyWallBandFace(
     if (Math.sign(normal.x) !== Math.sign(centroid.x)) return null
     if (Math.abs(Math.abs(centroid.x) - outerX) > tol || Math.abs(centroid.z) > outerZ + tol)
       return null
-    // the shell's eave line, as `getRoofSegmentBrushes` raises it (5 cm at the least)
     const { tanTheta } = getSegmentSlopeFrame(node)
-    const eaveY = Math.max(0.05, node.wallHeight - half * tanTheta)
+    const pitched = (node.roofType === 'gable' || node.roofType === 'shed') && tanTheta > 0
+    const eaveY = Math.max(pitched ? 0 : 0.05, node.wallHeight - half * tanTheta)
     if (centroid.y <= eaveY + 1e-5) return ROOF_HEEL_MATERIAL_INDEX
     return normal.x < 0 ? ROOF_GABLE_LEFT_MATERIAL_INDEX : ROOF_GABLE_RIGHT_MATERIAL_INDEX
   }
@@ -4414,6 +4470,17 @@ export function getRoofOuterSurfaceFrameAtPoint(
     return {
       point: new THREE.Vector3(lx, wallHeight + deckThickness + shingleThickness, lz),
       normal: new THREE.Vector3(0, 1, 0),
+    }
+  }
+
+  if (
+    (roofType === 'gable' ||
+      (roofType === 'shed' && !segment.arc && !segment.shedFootprintPieces)) &&
+    !isGlazedRoofSegment(segment)
+  ) {
+    return {
+      point: new THREE.Vector3(lx, getPitchedCoverY(segment, lz), lz),
+      normal: new THREE.Vector3(0, cosTheta, roofType === 'gable' && lz < 0 ? -sinTheta : sinTheta),
     }
   }
 

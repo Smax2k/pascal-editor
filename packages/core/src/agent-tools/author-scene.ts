@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DOOR_STYLES, WINDOW_STYLES } from '../building/opening-style-presets'
+import { FloorPattern } from '../schema/nodes/floor-pattern'
 import { DoorHandleStyle, DoorType, WindowType } from '../schema/nodes/opening-types'
 import { RoofType } from '../schema/nodes/roof-types'
 import { StairRailingMode, StairRailingStyle } from '../schema/nodes/stair-types'
@@ -24,16 +25,41 @@ const plan = (what: string) =>
   z.array(z.number()).length(2).describe(`[x, z] ${what} in plan metres.`)
 const xyz = (what: string) =>
   z.array(z.number()).length(3).describe(`[x, y, z] ${what} in metres, y above the level's floor.`)
-const length = (description: string, opts: { positive?: boolean; default?: number } = {}) =>
-  measurement('length', 'm', { description, ...opts })
+const length = (
+  description: string,
+  opts: { positive?: boolean; default?: number; min?: number } = {},
+) => measurement('length', 'm', { description, ...opts })
 
 export const authorSceneOpening = z.object({
   sidelightLeft: doorDetailFields.sidelightLeft,
   sidelightRight: doorDetailFields.sidelightRight,
   transomHeight: doorDetailFields.transomHeight,
   slidingStyle: doorDetailFields.slidingStyle,
+  slidingTracks: doorDetailFields.slidingTracks,
   slideDirection: doorDetailFields.slideDirection,
   ...windowDetailFields,
+  frameDepth: length('Depth of the frame through the wall; defaults to the full wall thickness.', {
+    positive: true,
+  }).optional(),
+  frameOffset: length(
+    'Offset of the frame centre from the wall mid-plane, positive along the wall normal (−dz, dx) from start to end.',
+  ).optional(),
+  casing: z
+    .boolean()
+    .optional()
+    .describe('Casing boards on both finished wall faces (default true).'),
+  casementStyle: z
+    .enum(['single', 'french'])
+    .optional()
+    .describe('One or two hinged window sashes.'),
+  sillExterior: z.boolean().optional().describe('Show the exterior window sill.'),
+  garagePanelCount: z
+    .number()
+    .int()
+    .min(3)
+    .max(12)
+    .optional()
+    .describe('Sectional garage door panels.'),
   kind: z
     .enum(['door', 'window', 'passage'])
     .describe(
@@ -106,7 +132,9 @@ export const authorSceneOpening = z.object({
   swing: z
     .enum(['front', 'back'])
     .optional()
-    .describe("The side the door opens towards: the wall's front or back face."),
+    .describe(
+      'Wall face the door opens towards: front along the wall normal (−dz, dx), back opposite. This is independent of which way the door faces.',
+    ),
 })
 
 const WALL_FACE_MODULE =
@@ -239,6 +267,9 @@ export const authorSceneRoom = z.object({
     .describe(
       "The floor's material: a library ref (library:<id>) from search_materials, or #rrggbb for an exact flat colour.",
     ),
+  floorPattern: FloorPattern.optional().describe(
+    'Optional indicative joints on a #rrggbb floor: boards or tiles, without changing its height. Omit for a textured finish or floorCode.',
+  ),
   floorRegions: z
     .array(z.object({ polygon: z.array(plan('vertex')).min(3), finish: z.string() }))
     .default([])
@@ -522,6 +553,32 @@ export const authorSceneRoofSegment = z.object({
   gableOverhang: length(
     "How far a gable's or shed's rakes reach past its end walls, in plan.",
   ).optional(),
+  wallThickness: length('Thickness of the supporting walls.', { positive: true }).optional(),
+  wallHeight: length('Height of the heel above the wall at its centreline.', { min: 0 }).optional(),
+  deckThickness: length('Thickness of the deck normal to the slope.', { min: 0 }).optional(),
+  shingleThickness: length('Thickness of the covering normal to the slope.', { min: 0 }).optional(),
+  trimBack: length('Cut inwards from the local −z wall axis at an abutment.', {
+    min: 0,
+  }).optional(),
+  fascia: z.boolean().optional().describe('Draw eave and rake boards.'),
+  fasciaHighEdge: z
+    .boolean()
+    .optional()
+    .describe('On a shed, omit the high board with false at a wall.'),
+  covering: z.enum(['slate', 'tile', 'standing-seam', 'plain']).optional(),
+  autoGutter: z.boolean().optional().describe('Fit gutters to exposed eaves.'),
+  autoRidgeVent: z.boolean().optional().describe('Fit a ridge cap on a pitched roof.'),
+  rainwaterLanding: z
+    .boolean()
+    .optional()
+    .describe('Allow upper automatic downspouts to discharge onto this shed.'),
+  rainwaterColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional()
+    .describe(
+      'Original #rrggbb applied by the adapter to generated rainwater fittings. A repaint then protects the wing against removal.',
+    ),
 })
 
 export const authorSceneRoof = z.object({
@@ -533,6 +590,10 @@ export const authorSceneRoof = z.object({
       "Pascal's own roof over the top level, one segment per rectangle: it stands on the walls' tops and draws its own gable ends, eaves and fascia (default []).",
     ),
   color: z.string().optional().describe("#rrggbb of the segments' covering."),
+  trimColor: z
+    .string()
+    .optional()
+    .describe('#rrggbb for the boards and edges. The gables and heel keep wallColor.'),
   wallColor: z
     .string()
     .optional()
@@ -545,12 +606,35 @@ export const authorSceneRoof = z.object({
     ),
 })
 
+// A wing has its own wall support and paint. A stable key keeps its roof
+// and its accessories attached when another wing is inserted or reordered.
+const lowerRoof = authorSceneRoof.omit({ items: true }).extend({
+  id: z.string().min(1).max(80).describe('A stable key unique among this storey’s lower roofs.'),
+  segments: z.array(authorSceneRoofSegment).min(1),
+})
+
 export const authorSceneLevel = z.object({
   name: z.string().min(1).max(80),
   elevation: length(
     "The level's floor height above the ground floor's (default 0), its walking surface. It sets the storey below: a storey is as tall as the climb to the next level's floor (its stairs follow), the top one as its tallest wall; the walls under keep their height and this level's floor fills the climb above them.",
     { default: 0 },
   ),
+  floorThickness: length(
+    'Known thickness of the floor between this level and the one below. Keeps the walking surface at elevation, even when no partition marks the ceiling below.',
+    { positive: true },
+  ).optional(),
+  terrainSkirt: z
+    .boolean()
+    .optional()
+    .describe(
+      'On the first level only: continue the exposed edge of the base plate down to the terrain. A visual skirt, without changing grade, foundation or floor height.',
+    ),
+  lowerRoofs: z
+    .array(lowerRoof)
+    .optional()
+    .describe(
+      'Roofs over exposed parts of this storey, where the next storey steps back. Each is a separate roof, carried by this storey’s walls and lifted with the one above. Only below the top storey; for the top use roof.',
+    ),
   walls: z.array(authorSceneWall).optional(),
   rooms: z.array(authorSceneRoom).default([]).describe('Room seeds and finishes (default []).'),
   slabs: z.array(authorSceneSlab).optional(),

@@ -330,6 +330,50 @@ describe('buildFirstPersonColliderWorldFromRegistry', () => {
   })
 })
 
+describe('the clear width of a sliding door', () => {
+  afterEach(() => {
+    useInteractive.setState({ doors: {} } as never)
+    sceneRegistry.clear()
+    nodeRegistry._reset()
+    useScene.setState({ nodes: {}, rootNodeIds: [] } as never)
+  })
+
+  for (const tracks of [undefined, 2, 3] as const) {
+    test(`a three-panel slider on ${tracks ?? 'standard'} tracks only lets the walker through the gap`, () => {
+      registerColliderDefinition('door', DoorNode, 'structure')
+      const door = DoorNode.parse({
+        id: 'door_slider',
+        doorType: 'sliding',
+        width: 3,
+        height: 2.15,
+        frameDepth: 0.145,
+        frameThickness: 0.02,
+        leafCount: 3,
+        slidingTracks: tracks,
+      })
+      setSceneNodes([door])
+      mountRegistryGroup(door, [4, 1.075, 2])
+      const blocked = (operationState: number) => {
+        useInteractive.setState({ doors: { [door.id]: { operationState } } } as never)
+        const world = buildFirstPersonColliderWorldFromRegistry()!
+        const hits = [-1, 0, 1].map(
+          (x) =>
+            new Raycaster(new Vector3(4 + x, 1, -1), new Vector3(0, 0, 1)).intersectObject(
+              world.mesh,
+              false,
+            ).length > 0,
+        )
+        world.dispose()
+        return hits
+      }
+      expect(blocked(0)).toEqual([true, true, true])
+      if (tracks === 3) expect(blocked(0.5)).toEqual([true, true, false])
+      expect(blocked(1)).toEqual([true, false, tracks !== 3])
+      expect(blocked(0)).toEqual([true, true, true])
+    })
+  }
+})
+
 // A door built from a script is drawn by its model: the leaves are the model's own and its `open`
 // clip moves them. What the player is stopped by is a stand-in leaf box at the door's frame, and
 // that box has to follow the door's own open state, not the native `operationState` the clip

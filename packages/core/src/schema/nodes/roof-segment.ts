@@ -668,6 +668,17 @@ export function getRoofSegmentEndReach(
     : finiteNonNegative(segment.overhang)
 }
 
+/** A straight gable or shed covering is offset along the normal. Its height at a fixed
+ * plan coordinate therefore increases by thickness / cos(pitch), including
+ * on the centre line where the two parallel offsets meet. */
+export function getPitchedCoverY(segment: RoofSegmentNode, localZ: number): number {
+  const { cosTheta } = getSegmentSlopeFrame(segment)
+  return (
+    getRoofSegmentSurfaceY(segment, 0, localZ) +
+    (segment.deckThickness + segment.shingleThickness) / cosTheta
+  )
+}
+
 export function getRoofSegmentVisibleTopBounds(
   segment: RoofSegmentNode,
 ): RoofSegmentVisibleTopBounds {

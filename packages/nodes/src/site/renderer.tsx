@@ -5,6 +5,7 @@ import {
   belowGradeFloorY,
   belowGradeFootprints,
   coveredBelowGradeFootprints,
+  FLAT_GROUND_Y,
   groundPitFloorY,
   intersection,
   type SiteNode,
@@ -90,7 +91,8 @@ import { TerrainRenderer } from './terrain-renderer'
 const Y_OFFSET = 0.01
 
 /** The flat lot's fill, just under grade; the plan's shapes lie in XY, turned to lie flat. */
-const GROUND_FILL_POSITION: [number, number, number] = [0, -0.05, 0]
+const GROUND_FILL_POSITION: [number, number, number] = [0, FLAT_GROUND_Y, 0]
+const NO_FOOTPRINTS: [number, number][][] = []
 const FLAT_ON_THE_GROUND: [number, number, number] = [-Math.PI / 2, 0, 0]
 
 /**
@@ -206,7 +208,9 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // Solid shading is Lambert everywhere (the sky reaches it as a hemisphere light, not the
   // environment), so the daylight grounds follow it.
   const solid = useViewer((state) => state.shading === 'solid')
-  const bgColor = daylight ? DAYLIGHT_PARCEL : theme.ground
+  const look = useViewer((state) => state.groundPresentation)
+  const bgColor = look?.parcel ?? (daylight ? DAYLIGHT_PARCEL : theme.ground)
+  const surroundings = look?.surroundings
   const { background: backgroundColor, sky: skyColor, haze, skyDeep } = backdropColors(theme)
   const maxLightIntensity = Math.max(1, ...theme.lights.map((light) => light.intensity))
   const livePolygon = useLiveNodeOverrides(
@@ -307,7 +311,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // keeps it tucked behind the grid/slab as before.
   // The hole's nodes are in the material from the moment the scene has a level below grade (once,
   // not when a floor is picked), the opening a uniform; without one the materials stay plain.
-  const hasBasement = buried.all.length > 0
+  const hasBasement = look?.excavation !== false && buried.all.length > 0
   const groundMaterial = useMemo(() => {
     const material = daylight
       ? createDaylightGroundMaterial(solid, { color: bgColor })
@@ -327,6 +331,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     }
     return material
   }, [bgColor, daylight, hasBasement, solid])
+  useEffect(() => () => groundMaterial.dispose(), [groundMaterial])
 
   // Presentation horizon: a large ground disc under the lot, fading into the
   // active fog radiance (or the theme backdrop when there is no atmosphere) so
@@ -334,7 +339,10 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   const horizonMaterial = useMemo(() => {
     if (!fadeBounds || groundReplaced) return null
     if (daylight) {
-      const material = createDaylightGroundMaterial(solid, { horizon: atmosphere?.fogRadiance })
+      const material = createDaylightGroundMaterial(solid, {
+        color: surroundings,
+        horizon: atmosphere?.fogRadiance,
+      })
       material.polygonOffset = true
       material.polygonOffsetFactor = 2
       material.polygonOffsetUnits = 2
@@ -346,7 +354,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       }
       return material
     }
-    const material = new MeshLambertNodeMaterial({ color: bgColor })
+    const outside = surroundings ?? bgColor
+    const material = new MeshLambertNodeMaterial({ color: outside })
     const center = vec2(fadeBounds.cx, fadeBounds.cz)
     const dist = positionWorld.xz.sub(center).length()
     const fade = smoothstep(
@@ -359,12 +368,12 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     // The linear cut competes with the tone mapper's shoulder — bright themes
     // (studio's key light runs at intensity 4) compress a fixed 15% to almost
     // nothing — so the strength scales with the theme's strongest light.
-    const vignetteStrength = Math.min(0.45, 0.13 * maxLightIntensity)
+    const vignetteStrength = surroundings ? 0 : Math.min(0.45, 0.13 * maxLightIntensity)
     const halo = tslFloat(1)
       .sub(smoothstep(tslFloat(fadeBounds.radius * 0.95), tslFloat(fadeBounds.radius * 2.6), dist))
       .mul(vignetteStrength)
     const haloFactor = tslFloat(1).sub(halo)
-    material.colorNode = mix(color(bgColor), color('#000000'), fade).mul(haloFactor)
+    material.colorNode = mix(color(outside), color('#000000'), fade).mul(haloFactor)
     // Dissolve, not tint: albedo fades to black while emissive fades up to the
     // exact active horizon source, evaluated with this fragment's world-space
     // view direction. fogRadiance excludes celestial discs and stars so they
@@ -411,6 +420,7 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
     maxLightIntensity,
     fadeBounds,
     groundReplaced,
+    surroundings,
   ])
 
   // Over a level below grade the ground is drawn as a veil (ground-veil.tsx).
@@ -708,8 +718,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
   // backdrop rather than part of the parcel, so `visible` does not hide it.
   // `showGround` hides both ground and horizon when authored geometry supplies them, unless a level
   // below grade is shown: the level display hides that geometry then, and the ground stands in.
-  const showSiteSurfaces = node.visible !== false
-  const showGround = siteGroundShown(node, { belowGrade })
+  const showSiteSurfaces = node.visible !== false && !look?.hidden
+  const showGround = !look?.hidden && siteGroundShown(node, { belowGrade })
 
   if (!(node && lineGeometry)) {
     return null
@@ -721,8 +731,8 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
       <GroundHole
         drawnFloorY={buried.drawnFloorY}
         floorY={buried.floorY}
-        footprints={buried.shown}
-        present={hasBasement}
+        footprints={hasBasement ? buried.shown : NO_FOOTPRINTS}
+        present={hasBasement && !look?.hidden}
         topAt={groundTopAt}
         topsoil={bgColor}
         topY={GROUND_FILL_POSITION[1]}
@@ -736,10 +746,13 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
         {/* Sculpted ground, when the site has terrain */}
         {showSiteSurfaces && showGround && showTerrain && (
           <TerrainRenderer
+            backdrop={horizonMaterial}
+            contours={look?.contours}
             holes={holes}
             material={groundMaterial}
             polygon={polygonPoints}
             site={node}
+            surroundings={surroundings}
             veil={groundVeil}
           />
         )}
@@ -853,7 +866,12 @@ export const SiteRenderer = ({ node }: { node: SiteNode }) => {
         {showSiteSurfaces && !ribbons && (
           // @ts-expect-error
           <line frustumCulled={false} geometry={lineGeometry} renderOrder={9}>
-            <lineBasicMaterial color="#f59e0b" linewidth={2} opacity={0.6} transparent />
+            <lineBasicMaterial
+              color={look?.boundary ?? '#f59e0b'}
+              linewidth={2}
+              opacity={0.6}
+              transparent
+            />
           </line>
         )}
 

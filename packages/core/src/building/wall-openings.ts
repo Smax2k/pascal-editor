@@ -283,6 +283,7 @@ export type WallOpeningInput = {
   transomHeight?: number
   leafCount?: DoorNode['leafCount']
   slidingStyle?: DoorNode['slidingStyle']
+  slidingTracks?: DoorNode['slidingTracks']
   slideDirection?: DoorNode['slideDirection']
   sillHeight?: number
   hingesSide?: 'left' | 'right'
@@ -440,6 +441,13 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       { wallId },
     )
   const railingGap = kind === 'door' && isRailingWall(wall) ? railingOpeningFields(wall) : null
+  if (
+    kind === 'door' &&
+    input.slidingTracks &&
+    (input.doorType !== 'sliding' || input.slidingTracks > (input.leafCount ?? 2))
+  ) {
+    refuse('invalid_tracks', 'Give a sliding door at least as many panels as tracks.')
+  }
 
   const { t, position } = input
   if (t !== undefined && position !== undefined && Math.abs(t - position) > 1e-9)
@@ -617,6 +625,9 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           transomHeight: input.transomHeight,
           ...(input.leafCount === undefined ? {} : { leafCount: input.leafCount }),
           slidingStyle: input.slidingStyle,
+          ...(input.doorType === 'sliding' && input.slidingTracks
+            ? { slidingTracks: input.slidingTracks }
+            : {}),
           ...(input.slideDirection ? { slideDirection: input.slideDirection } : {}),
           ...(input.style ? doorStyleLook(input.style as DoorStyle) : {}),
           ...(input.doorType ? { doorType: input.doorType } : {}),

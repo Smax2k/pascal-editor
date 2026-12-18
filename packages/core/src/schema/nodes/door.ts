@@ -100,6 +100,8 @@ export const DoorNode = BaseNode.extend({
   sidelightRight: z.number().min(0).optional(),
   transomHeight: z.number().min(0).optional(),
   slidingStyle: z.enum(['patio', 'bypass']).optional(),
+  // An unspecified track count keeps the original patio / closet layout.
+  slidingTracks: z.union([z.literal(2), z.literal(3), z.literal(4)]).optional(),
 
   // Construction-document identity. `mark` overrides the deterministic
   // level fallback (101, 102, ...). Rough-opening dimensions stay optional

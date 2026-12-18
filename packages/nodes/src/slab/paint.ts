@@ -254,6 +254,7 @@ function commitRoomFinish(
     const zone = current.nodes[parsed.zoneId as AnyNodeId]
     if (zone?.type !== 'zone') return current
     const floor = { ...zone.floor }
+    if (!side && (!parsed.regionId || parsed.regionId === ROOM_WIDE)) delete floor.pattern
     if (parsed.regionId === ROOM_WIDE) {
       // The room scope: painting gives the whole floor one finish, its painted
       // parts included; erasing clears everything that makes it look painted —

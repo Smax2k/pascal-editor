@@ -1,0 +1,119 @@
+.lieu, .action, .quitter {
+  position: absolute;
+  background: var(--panneau);
+  color: var(--texte);
+  border-radius: 12px;
+  box-shadow: 0 2px 10px #0002;
+  font-size: 0.85rem;
+  font-weight: 550;
+  padding: 9px 14px;
+  line-height: 1.4;
+  box-sizing: border-box;
+}
+
+.lieu, .quitter {
+  top: calc(12px + env(safe-area-inset-top));
+}
+
+.lieu {
+  left: calc(12px + env(safe-area-inset-left));
+  max-width: calc(100vw - 142px - env(safe-area-inset-right) - env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.quitter {
+  right: calc(12px + env(safe-area-inset-right));
+}
+
+.viseur {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 5px;
+  height: 5px;
+  border: 1px solid #0008;
+  border-radius: 50%;
+  box-shadow: 0 0 4px #0004;
+  background: white;
+  pointer-events: none;
+}
+
+.viseur[data-actif='true'] {
+  border: 2px solid white;
+  background: var(--accent);
+  width: 8px;
+  height: 8px;
+}
+
+.action {
+  top: calc(50% + 24px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 36px);
+  pointer-events: none;
+}
+
+.action.loin {
+  font-size: 0.75rem;
+  background: rgba(20, 26, 23, 0.72);
+  color: white;
+}
+
+.gestes {
+  position: absolute;
+  inset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.gestes [data-walkthrough-stick],
+.gestes [data-walkthrough-look] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.gestes [data-walkthrough-look] {
+  right: 0;
+}
+
+.gestes [data-walkthrough-joystick],
+.gestes [data-walkthrough-joystick] > div {
+  position: absolute;
+  border: 1px solid white;
+  border-radius: 50%;
+  background: #ffffff60;
+  pointer-events: none;
+}
+
+.gestes [data-walkthrough-joystick] > div {
+  width: 40px;
+  height: 40px;
+  margin: -21px;
+  left: 50%;
+  top: 50%;
+  background: var(--accent);
+}
+
+.gestes .action, .gestes .quitter {
+  min-height: 44px;
+  pointer-events: auto;
+  background: var(--panneau);
+}
+
+.gestes .action {
+  background: var(--accent);
+  color: white;
+}
+
+.gestes ~ .visite {
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  max-width: calc(100vw - 60px - env(safe-area-inset-right) - env(safe-area-inset-left));
+}
+
+.visite svg {
+  flex-shrink: 0;
+}

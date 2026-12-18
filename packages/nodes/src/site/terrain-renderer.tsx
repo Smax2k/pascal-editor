@@ -3,10 +3,12 @@
 import { type Ring, type SiteNode, terrainFieldOf, useLiveTerrain } from '@pascal-app/core'
 import { SITE_GROUND } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef } from 'react'
-import type { Material } from 'three'
+import { BufferAttribute, BufferGeometry, type Material } from 'three'
+import { color, materialColor, positionLocal, select, smoothstep } from 'three/tsl'
+import type { NodeMaterial } from 'three/webgpu'
 import { GroundVeil } from './ground-veil'
-import { lotMaskedMaterial } from './lot-mask'
-import { skirtRing } from './terrain-geometry'
+import { insideLotNode, lotMaskedMaterial } from './lot-mask'
+import { skirtRing, terrainSurround } from './terrain-geometry'
 import {
   applyTerrainPatch,
   createTerrainGeometry,
@@ -40,12 +42,18 @@ export const TerrainRenderer = ({
   site,
   holes,
   polygon,
+  surroundings,
+  contours,
+  backdrop,
 }: {
   /** Owned by `SiteRenderer` so the ground material stays defined in one place. */
   material: Material
   /** The veil drawn in the ground's place over a level below grade, owned there too. */
   veil: Material
   site: SiteNode
+  surroundings?: string
+  contours?: { interval: number; datum: number }
+  backdrop?: Material | null
   holes: Ring[]
   /**
    * The lot's property line (live while it is being edited). With one, the
@@ -72,10 +80,50 @@ export const TerrainRenderer = ({
 
   // The surface (and the cut edges round recessed slabs) stop at the property
   // line; the skirt keeps the plain material — it *is* the line.
-  const surfaceMaterial = useMemo(
-    () => (polygon && polygon.length >= 3 ? lotMaskedMaterial(material, polygon) : material),
-    [material, polygon],
-  )
+  const surround = useMemo(() => {
+    if (
+      !surroundings ||
+      !backdrop ||
+      !persistedField ||
+      persistedField.cols < 2 ||
+      persistedField.rows < 2
+    )
+      return null
+    const { positions, normals, indices } = terrainSurround(persistedField)
+    const geometry = new BufferGeometry()
+    geometry.setAttribute('position', new BufferAttribute(positions, 3))
+    geometry.setAttribute('normal', new BufferAttribute(normals, 3))
+    geometry.setIndex(new BufferAttribute(indices, 1))
+    return geometry
+  }, [surroundings, backdrop, persistedField])
+  useEffect(() => () => surround?.dispose(), [surround])
+  const surfaceMaterial = useMemo(() => {
+    if (!polygon || polygon.length < 3) return material
+    if (!surround || !surroundings) return lotMaskedMaterial(material, polygon)
+    // Keep the ground's hole/window mask, including on irregular parcels.
+    const surface = material.clone() as NodeMaterial
+    const base = surface.colorNode ?? materialColor
+    let fill = base
+    if (contours && contours.interval > 0) {
+      // Draw isolines on the actual triangular surface. Derivatives keep the
+      // stroke readable at different zoom levels and suppress flat plateaux.
+      const { interval, datum } = contours
+      const level = positionLocal.y.add(datum % interval).div(interval)
+      const halfWidth = level.fwidth()
+      const distance = level.add(0.5).fract().sub(0.5).abs()
+      const ink = smoothstep(0, halfWidth.max(0.00001).mul(1.25), distance)
+        .oneMinus()
+        .mul(smoothstep(0, 0.0001, halfWidth))
+        .mul(smoothstep(0.2, 0.5, halfWidth).oneMinus())
+      fill = base.mul(ink.mul(0.42).oneMinus())
+    }
+    surface.colorNode = select(
+      insideLotNode(polygon),
+      fill,
+      color(surroundings),
+    ) as NodeMaterial['colorNode']
+    return surface
+  }, [material, polygon, surroundings, surround, contours])
   useEffect(
     () => () => {
       if (surfaceMaterial !== material) surfaceMaterial.dispose()
@@ -155,13 +203,25 @@ export const TerrainRenderer = ({
         round the lot. `receiveShadow` for the same reason the surface has it — a raised edge
         is lit ground that a building next to it should darken.
       */}
-      <mesh
-        geometry={target.skirt.geometry}
-        material={material}
-        receiveShadow
-        userData={{ [SITE_GROUND]: 'solid' }}
-      />
-      <GroundVeil geometry={target.skirt.geometry} material={veil} />
+      {surround && backdrop ? (
+        <mesh
+          geometry={surround}
+          material={backdrop}
+          raycast={() => {}}
+          receiveShadow
+          userData={{ pascalExport: 'strip', [SITE_GROUND]: 'solid' }}
+        />
+      ) : (
+        <>
+          <mesh
+            geometry={target.skirt.geometry}
+            material={material}
+            receiveShadow
+            userData={{ [SITE_GROUND]: 'solid' }}
+          />
+          <GroundVeil geometry={target.skirt.geometry} material={veil} />
+        </>
+      )}
     </>
   )
 }

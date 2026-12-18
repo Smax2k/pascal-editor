@@ -1,13 +1,22 @@
 import { describe, expect, test } from 'bun:test'
 import type { AuthorScenePayload } from '../agent-tools/author-scene'
 import { authorScenePayload } from '../agent-tools/author-scene'
-import { getDoorOpeningSize, openingHostFacing } from '../index'
+import {
+  createDefaultGuttersForSegment,
+  DownspoutNode,
+  getDoorOpeningSize,
+  getPitchedCoverY,
+  getRoofSegmentDeckReach,
+  getRoofSegmentVisibleTopBounds,
+  openingHostFacing,
+  roofsOver,
+  servesAsRoofLevel,
+} from '../index'
 import { floorScriptInputs } from '../lib/floor-script'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
 import { cloneNodesInto } from '../registry/subtree'
 import type { AnyNode, CompiledGeometryScript, SceneMaterial } from '../schema'
 import { CEILING_DRAW_OFFSET, resolveCeilingHeight } from '../services'
-import { roofsOver, servesAsRoofLevel } from '../services/roof-level'
 import { assertDerivedNodeWrites, filterDerivedNodeWrites } from '../store/derived-node-guard'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
@@ -374,6 +383,35 @@ describe('author_scene', () => {
         { activeLevelId: null },
       ),
     ).toThrow()
+  })
+
+  test('new floor joints stay off an older room repainted between conversions', () => {
+    const payload = structuredClone(bedroom)
+    const room = payload.levels[0]!.rooms[0]!
+    room.floor = '#9b7654'
+    const first = run(payload, { bed, lamp: bed }, {})
+    const saved = applySceneChanges(scaffold(), first.changes)
+    const id = first.result.ids['room/0/0']!
+    const materials = Object.fromEntries(first.changes!.materials!.map((m) => [m.id, m]))
+    const manual = applySceneChanges(saved, {
+      update: [{ id, data: { floor: { finish: 'library:preset-sand' } } }],
+    })
+    room.floorPattern = 'boards'
+    const regenerate = (scene: typeof saved) =>
+      applySceneChanges(
+        scene,
+        authorScene(
+          scene,
+          { payload, compiled: { bed, lamp: bed }, replace: true },
+          { activeLevelId: null, materials },
+        ).changes,
+      )
+    expect(regenerate(saved)[id]).toMatchObject({ floor: { pattern: 'boards' } })
+    const repainted = regenerate(manual)
+    expect((repainted[id] as { floor: object }).floor).toEqual({ finish: 'library:preset-sand' })
+    expect((regenerate(repainted)[id] as { floor: object }).floor).toEqual({
+      finish: 'library:preset-sand',
+    })
   })
 
   test('a conversion is kept in pieces live collaboration takes: plain JSON, none past 64 KB', () => {
@@ -976,7 +1014,11 @@ describe('author_scene', () => {
     // The style's leaf over the type's: a modern French door is one flush slab.
     expect(french.segments).toHaveLength(1)
     expect(byAuthorId(outcome, 'south/1').leafCount).toBe(2)
-    expect(byAuthorId(outcome, 'south/1').handleSide).toBe('right')
+    // The wall faces back: a default hinge at its start is on the unit's right.
+    expect(byAuthorId(outcome, 'south/1')).toMatchObject({
+      hingesSide: 'right',
+      handleSide: 'left',
+    })
     const casement = byAuthorId(outcome, 'east/0')
     expect(casement.windowType).toBe('casement')
     expect(casement.columnRatios).toEqual([1])
@@ -1389,6 +1431,7 @@ describe('author_scene', () => {
               name: 'Bedroom',
               seed: [0, 0],
               floor: '#8f9e8a',
+              floorPattern: 'boards',
               floorRegions: [
                 {
                   polygon: [
@@ -1428,6 +1471,7 @@ describe('author_scene', () => {
     expect(east.slots.a).toBe(sage)
     expect(east.slots.b).toBe('library:preset-white')
     expect(byAuthorId(outcome, 'room/0/0').floor.finish).toBe(sage)
+    expect(byAuthorId(outcome, 'room/0/0').floor.pattern).toBe('boards')
     expect(byAuthorId(outcome, 'room/0/0').floor.regions[0].finish).toBe(
       `scene:${materials.find((m) => m.name === '#223344')!.id}`,
     )
@@ -1436,10 +1480,85 @@ describe('author_scene', () => {
     // A host that keeps no scene materials gets the nearest library colour, and is told.
     const plain = run(payload, {})
     expect(plain.changes!.materials).toBeUndefined()
+    expect(byAuthorId(plain, 'room/0/0').floor.pattern).toBeUndefined()
+    expect(plain.result.warnings.some((w) => w.code === 'floor_pattern_skipped')).toBe(true)
     expect(byAuthorId(plain, 'north').slots.a).toStartWith('library:')
     expect(plain.result.defaults).toContain(
       'this host keeps no scene materials: colours written as the nearest library colour',
     )
+  })
+
+  test('a wall-relative jamb and swing survive the half-turn of a door facing outside', () => {
+    const level = bedroom.levels[0]!
+    const payload = authorScenePayload.parse({
+      levels: [
+        {
+          ...level,
+          items: [],
+          lights: [],
+          walls: level.walls!.map((wall) => {
+            if (wall.id === 'north' || wall.id === 'south')
+              return {
+                ...wall,
+                start: [-2, wall.start[1]],
+                end: [2, wall.start[1]],
+                openings: [
+                  { kind: 'door', along: 1, width: 0.9, height: 2.1, hinge: 'end', swing: 'front' },
+                  {
+                    kind: 'door',
+                    along: 3,
+                    width: 0.9,
+                    height: 2.1,
+                    hinge: 'start',
+                    swing: 'back',
+                  },
+                ],
+              }
+            if (wall.id === 'east')
+              return {
+                ...wall,
+                openings: [
+                  {
+                    kind: 'door',
+                    along: 2.5,
+                    width: 3,
+                    height: 2.15,
+                    type: 'sliding',
+                    leaves: 3,
+                    slidingTracks: 3,
+                  },
+                ],
+              }
+            return wall
+          }),
+        },
+      ],
+    })
+    const outcome = run(payload, {})
+    expect(outcome.result.defects).toEqual([])
+    expect(byAuthorId(outcome, 'north/0')).toMatchObject({
+      rotation: [0, Math.PI, 0],
+      hingesSide: 'left',
+      handleSide: 'right',
+      swingDirection: 'outward',
+    })
+    expect(byAuthorId(outcome, 'north/1')).toMatchObject({
+      hingesSide: 'right',
+      swingDirection: 'inward',
+    })
+    expect(byAuthorId(outcome, 'south/0')).toMatchObject({
+      rotation: [0, 0, 0],
+      hingesSide: 'right',
+      handleSide: 'left',
+      swingDirection: 'inward',
+    })
+    expect(byAuthorId(outcome, 'south/1')).toMatchObject({
+      hingesSide: 'left',
+      swingDirection: 'outward',
+    })
+    expect(byAuthorId(outcome, 'east/0')).toMatchObject({ leafCount: 3, slidingTracks: 3 })
+    payload.levels[0]!.walls!.find((w) => w.id === 'east')!.openings![0]!.slidingTracks = 4
+    expect(run(payload, {}).result.defects.some((d) => d.code === 'too_many_tracks')).toBe(true)
   })
 
   test('an item hosted by a wall is fixed to the face nearest its point and faces the room', () => {
@@ -2157,6 +2276,49 @@ describe('author_scene', () => {
     )
   })
 
+  test('known plate thickness and a terrain skirt do not depend on interior partitions', () => {
+    const levels = [0, 1].map((index) => ({
+      name: `Floor ${index}`,
+      elevation: index * 2.8,
+      walls: bedroom.levels[0]!.walls!.map((w) => ({
+        ...w,
+        id: `f${index}-${w.id}`,
+        openings: [],
+        height: 2.8,
+      })),
+      rooms: [{ name: 'Room', seed: [0, 0] }],
+      ...(index ? { floorThickness: 0.31 } : { terrainSkirt: true }),
+    }))
+    const outcome = run(authorScenePayload.parse({ levels }), {}, {})
+    expect(outcome.result.defects).toEqual([])
+    const nodes = sceneOf(outcome)
+    const floor = (i: number) =>
+      Object.values(nodes).find(
+        (n) =>
+          n.type === 'slab' &&
+          n.parentId === outcome.result.ids[`level/${i}`] &&
+          n.plateRole === 'base',
+      )
+    expect(floor(0)).toMatchObject({
+      terrainSkirt: true,
+      elevation: 0.05,
+      thickness: 0.05,
+      foundation: { type: 'none' },
+    })
+    expect(floor(0)).not.toHaveProperty('fillToTerrain')
+    expect(floor(1)).toMatchObject({ thickness: 0.31, elevation: 0.05 })
+    const invalid = run(
+      authorScenePayload.parse({
+        levels: [levels[0], { ...levels[1], floorThickness: 2.8, terrainSkirt: true }],
+      }),
+      {},
+      {},
+    )
+    expect(invalid.result.defects.map((d) => d.code)).toEqual(
+      expect.arrayContaining(['invalid_floor_thickness', 'not_ground_floor']),
+    )
+  })
+
   test('the floor between storeys wears the cladding of the walls under it', () => {
     const storey = (prefix: string, colorOutside?: string) =>
       bedroom.levels[0]!.walls!.map((w) => ({
@@ -2485,6 +2647,254 @@ describe('author_scene', () => {
     const again = run(payload, { chimney: bed }, {})
     expect(again.result.ids.roof).toBe(roof.id)
     expect(again.result.ids['level/roof']).toBe(roofLevel.id)
+  })
+
+  test('a lower roof stays on the walls of its own storey, separate from the top roof', () => {
+    const walls = (depth: number, prefix: string) => {
+      const corners = [
+        [0, 0],
+        [8, 0],
+        [8, depth],
+        [0, depth],
+      ]
+      return corners.map((start, i) => ({
+        id: `${prefix}${i}`,
+        start,
+        end: corners[(i + 1) % 4],
+        height: 2.5,
+        thickness: 0.3,
+      }))
+    }
+    const wing = {
+      id: 'south',
+      color: '#818483',
+      segments: [{ center: [4, 8], width: 8, depth: 4, roofType: 'shed', pitch: 6, overhang: 0.1 }],
+    }
+    const lower = {
+      name: 'Ground',
+      walls: walls(10, 'a'),
+      rooms: [{ name: 'Hall', seed: [2, 2] }],
+      lowerRoofs: [wing],
+    }
+    const upper = {
+      name: 'Upstairs',
+      elevation: 3.02,
+      floorThickness: 0.52,
+      walls: walls(6, 'b'),
+      rooms: [{ name: 'Room', seed: [2, 2] }],
+    }
+    const roof = { segments: [{ center: [4, 3], width: 8, depth: 6, pitch: 40 }] }
+    const payload = authorScenePayload.parse({ levels: [lower, upper], roof })
+    const outcome = run(payload, {}, {})
+    expect(outcome.result.defects).toEqual([])
+    expect(outcome.result.roofSegments).toBe(2)
+    const scene = applySceneChanges(scaffold(), outcome.changes)
+    const upstairs = byAuthorId(outcome, 'level/1')
+    expect(servesAsRoofLevel(scene, upstairs as never)).toBe(false)
+    const shed = byAuthorId(outcome, 'roof/0/south')
+    expect(shed).toMatchObject({ type: 'roof', parentId: upstairs.id, support: { kind: 'walls' } })
+    expect(shed.position[1]).toBeCloseTo(2.5 + 0.05 - 3.02, 6)
+    expect(roofsOver(scene, outcome.result.ids['level/0']!).map((r) => r.id)).toEqual([shed.id])
+    expect(roofsOver(scene, upstairs.id).map((r) => r.id)).toEqual([outcome.result.ids.roof!])
+    expect(nodesOf(outcome).find((n) => n.parentId === shed.id)).toMatchObject({
+      roofType: 'shed',
+      pitch: 6,
+    })
+    expect(() => run(authorScenePayload.parse({ levels: [lower] }), {}, {})).toThrow(/top storey/)
+    expect(() =>
+      run(
+        authorScenePayload.parse({ levels: [{ ...lower, lowerRoofs: [wing, wing] }, upper] }),
+        {},
+        {},
+      ),
+    ).toThrow(/repeated/)
+  })
+
+  test('two stepped wings: measured abutments, independent paint and safe removal with automatic drainage', () => {
+    const walls = (prefix: string, startZ: number, endZ: number) => {
+      const corners = [
+        [0.15, startZ],
+        [10.45, startZ],
+        [10.45, endZ],
+        [0.15, endZ],
+      ]
+      return corners.map((start, i) => ({
+        id: `${prefix}${i}`,
+        start,
+        end: corners[(i + 1) % 4],
+        height: 2.5,
+        thickness: 0.3,
+      }))
+    }
+    const wing = (id: string, center: number, depth: number, rotation: number) => ({
+      id,
+      color: '#717c82',
+      trimColor: '#717c82',
+      wallColor: '#e9e2d4',
+      segments: [
+        {
+          center: [5.3, center],
+          width: 10.3,
+          depth,
+          rotation,
+          roofType: 'shed',
+          pitch: 6,
+          overhang: '10cm',
+          gableOverhang: '10cm',
+          wallThickness: '30cm',
+          trimBack: '15cm',
+          deckThickness: 0.126,
+          shingleThickness: 0.014,
+          wallHeight: 0.3749944761509591,
+          fascia: true,
+          fasciaHighEdge: false,
+          covering: 'standing-seam',
+          rainwaterLanding: true,
+          autoGutter: true,
+          autoRidgeVent: false,
+          rainwaterColor: '#657078',
+        },
+      ],
+    })
+    const north = wing('N', 2.15, 4, 180)
+    const south = wing('S', 13.6, 3.5, 0)
+    const payload = (lowerRoofs: (typeof north)[]) => {
+      const n = lowerRoofs.some((r) => r.id === 'N') ? 4 : 0
+      const s = lowerRoofs.some((r) => r.id === 'S') ? 12 : 15.5
+      return authorScenePayload.parse({
+        levels: [
+          {
+            name: 'Ground',
+            walls: walls('a', 0.15, 15.35),
+            rooms: [{ name: 'Hall', seed: [3, 6] }],
+            lowerRoofs,
+          },
+          {
+            name: 'Upper',
+            elevation: 3.02,
+            floorThickness: 0.52,
+            walls: walls('b', n + 0.15, s - 0.15),
+            rooms: [{ name: 'Room', seed: [3, 6] }],
+          },
+        ],
+        roof: {
+          segments: [{ center: [5.3, (n + s) / 2], width: 10.3, depth: s - n - 0.3, pitch: 40 }],
+        },
+      })
+    }
+    const first = run(payload([north, south]), {}, {})
+    expect(first.result.defects).toEqual([])
+    expect(first.result.roofSegments).toBe(3)
+    const saved = applySceneChanges(scaffold(), first.changes)
+    const materials = Object.fromEntries(first.changes!.materials!.map((m) => [m.id, m]))
+    const revise = (nodes: typeof saved, wings: (typeof north)[]) => {
+      const design = payload(wings)
+      const compiled = Object.fromEntries(
+        authorSceneCeilingPoints(design).map(({ id }) => [id, ceilingPoint]),
+      )
+      const change = authorScene(
+        nodes,
+        { payload: design, compiled, replace: true },
+        { activeLevelId: null, materials },
+      )
+      expect(change.result.defects).toEqual([])
+      return applySceneChanges(nodes, change.changes)
+    }
+    const segmentOf = (id: string) => {
+      const roof = saved[first.result.ids[`roof/0/${id}`]!]
+      if (roof?.type !== 'roof') throw Error(id)
+      const seg = saved[roof.children[0]!]
+      if (seg?.type !== 'roof-segment') throw Error(id)
+      expect(seg.edgeMaterialPreset).toBe(roof.topMaterialPreset)
+      expect(seg.gableRightMaterialPreset).toBe(roof.wallMaterialPreset)
+      expect(seg.metadata?.rainwaterLanding).toBe(true)
+      const { minZ } = getRoofSegmentVisibleTopBounds(seg)
+      expect(roof.position[2] + Math.cos(seg.rotation) * minZ).toBeCloseTo(id === 'N' ? 4 : 12, 7)
+      expect(2.5 + getPitchedCoverY(seg, minZ)).toBeCloseTo(id === 'N' ? 3.420417 : 3.367865, 6)
+      expect(
+        2.5 + getPitchedCoverY(seg, seg.depth / 2 + getRoofSegmentDeckReach(seg).z),
+      ).toBeCloseTo(2.98949, 6)
+      return seg
+    }
+    const n = segmentOf('N'),
+      s = segmentOf('S')
+    const wingRoof = saved[n.parentId!]
+    if (wingRoof?.type !== 'roof') throw Error(n.id)
+    const reopened = applySceneChanges(saved, {
+      update: [{ id: wingRoof.id, data: { edgeMaterialPreset: wingRoof.wallMaterialPreset } }],
+    })
+    expect(revise(reopened, [south])[wingRoof.id]).toBeUndefined()
+    for (const data of [
+      { edgeMaterialPreset: 'library:preset-sand' },
+      { wallMaterialPreset: 'library:preset-sand' },
+    ]) {
+      const painted = applySceneChanges(reopened, { update: [{ id: wingRoof.id, data }] })
+      expect(() => revise(painted, [south])).toThrow(/edited/)
+    }
+    // Older conversions applied the trim after author_scene. Replaying their
+    // source adopts that baseline without repainting a person's overrides.
+    const legacy = JSON.parse(JSON.stringify(saved)) as typeof saved
+    const old = legacy[n.id]
+    if (old?.type !== 'roof-segment') throw Error(n.id)
+    const base = old.metadata?.authorSceneBase as typeof old
+    base.metadata = {}
+    delete base.fasciaMaterialPreset
+    delete base.edgeMaterialPreset
+    delete old.metadata?.rainwaterColor
+    old.fasciaMaterialPreset = 'library:preset-sand'
+    delete old.edgeMaterialPreset
+    const adopted = revise(legacy, [north, south])
+    const replay = revise(adopted, [north, south])
+    for (const scene of [adopted, replay]) {
+      const actual = scene[n.id]
+      if (actual?.type !== 'roof-segment') throw Error(n.id)
+      expect(actual.fasciaMaterialPreset).toBe('library:preset-sand')
+      expect(actual.edgeMaterialPreset).toBeUndefined()
+      expect(actual.metadata?.authorSceneBase).toMatchObject({
+        edgeMaterialPreset: n.edgeMaterialPreset,
+        metadata: { covering: 'standing-seam', rainwaterColor: '#657078' },
+      })
+    }
+    expect(() => revise(replay, [south])).toThrow(/edited/)
+    const [gutter] = createDefaultGuttersForSegment(n)
+    const pipe = DownspoutNode.parse({
+      gutterId: gutter!.id,
+      lengthMode: 'to-ground',
+      metadata: { generatedBy: 'default-downspout' },
+    })
+    const fitted = applySceneChanges(saved, {
+      create: [
+        { node: { ...gutter!, slots: { gutter: '#657078' } }, parentId: n.id },
+        { node: pipe, parentId: n.id },
+      ],
+    })
+    const custom = applySceneChanges(fitted, {
+      update: [{ id: s.id, data: { fasciaMaterialPreset: 'library:preset-sand' } }],
+    })
+    const one = revise(custom, [south])
+    expect(one[n.id]).toBeUndefined()
+    expect(one[gutter!.id]).toBeUndefined()
+    expect(one[pipe.id]).toBeUndefined()
+    expect(one[s.id]).toMatchObject({ fasciaMaterialPreset: 'library:preset-sand' })
+    expect(() => revise(one, [])).toThrow(/edited/)
+    for (const edit of [
+      { id: gutter!.id, data: { slots: { gutter: '#aa5566' } } },
+      { id: pipe.id, data: { lengthMode: 'manual' as const } },
+    ]) {
+      expect(() => revise(applySceneChanges(fitted, { update: [edit] }), [south])).toThrow(/edited/)
+    }
+    const none = revise(fitted, [])
+    expect(roofsOver(none, first.result.ids['level/0']!)).toHaveLength(0)
+    expect(roofsOver(none, first.result.ids['level/1']!)).toHaveLength(1)
+    const again = revise(none, [south, north])
+    expect(again[n.id]).toMatchObject({ roofType: 'shed', trim: { back: 0.15 } })
+    expect(again[s.id]).toMatchObject({ roofType: 'shed', trim: { back: 0.15 } })
+    const invalid = structuredClone(north)
+    invalid.segments[0]!.trimBack = '3.95m'
+    expect(() => run(payload([invalid]), {}, {})).toThrow(/depth/)
+    invalid.segments[0]!.trimBack = '15cm'
+    invalid.segments[0]!.roofType = 'gable'
+    expect(() => run(payload([invalid]), {}, {})).toThrow(/shed/)
   })
 
   test('a roof of its own shape is roof items, a flat one too, never refused as a slab', () => {
@@ -3319,6 +3729,65 @@ test.each(['casement', 'double-hung', 'fixed', 'tilt-turn'] as const)(
     )
   },
 )
+
+test('author_scene preserves frame reveals and sash count independently of sill elevation', () => {
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [9, 0],
+            thickness: 0.3,
+            height: 2.7,
+            openings: [
+              {
+                kind: 'window',
+                type: 'casement',
+                along: 1.5,
+                width: 1.4,
+                height: 1.2,
+                sill: 1,
+                frameDepth: '60mm',
+                frameOffset: '12cm',
+                casing: false,
+                casementStyle: 'french',
+                sillExterior: false,
+              },
+              {
+                kind: 'door',
+                type: 'garage-sectional',
+                along: 5,
+                width: 2.6,
+                height: 2.1,
+                frameDepth: 0.08,
+                frameOffset: -0.11,
+                garagePanelCount: 6,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const made = run(payload, {}).changes?.create?.map(({ node }) => node) ?? []
+  expect(made.find((n) => n.type === 'window')).toMatchObject({
+    frameDepth: 0.06,
+    position: [1.5, 1.6, 0.12],
+    casementStyle: 'french',
+    casingFaceA: false,
+    casingFaceB: false,
+    sill: false,
+  })
+  expect(made.find((n) => n.type === 'door')).toMatchObject({
+    frameDepth: 0.08,
+    position: [5, 1.05, -0.11],
+    garagePanelCount: 6,
+    casingFaceA: true,
+  })
+})
 
 test('author_scene writes native entry lights and the chosen folding panel count', () => {
   const payload = authorScenePayload.parse({

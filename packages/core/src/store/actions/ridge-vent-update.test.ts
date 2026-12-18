@@ -27,6 +27,33 @@ describe('roof segment default ridge vents', () => {
     })
   })
 
+  test('creates one rounded cap immediately and respects a supplied cap in the same batch', () => {
+    const roof = RoofNode.parse({})
+    const segment = RoofSegmentNode.parse({
+      parentId: roof.id,
+      metadata: { autoRidgeVent: true, autoGutter: true },
+    })
+    const store = useScene.getState()
+    store.createNodes([{ node: roof }, { node: segment }])
+    const children = (id: RoofSegmentNode['id']) => {
+      const { nodes } = useScene.getState()
+      const host = nodes[id] as RoofSegmentNode
+      return host.children.map((child) => nodes[child as AnyNodeId])
+    }
+    expect(children(segment.id).filter((child) => child?.type === 'ridge-vent')).toMatchObject([
+      { style: 'standard', roofSegmentId: segment.id },
+    ])
+    expect(children(segment.id).some((child) => child?.type === 'gutter')).toBe(true)
+    const other = RoofSegmentNode.parse({ parentId: roof.id, metadata: { autoRidgeVent: true } })
+    const custom = RidgeVentNode.parse({
+      parentId: other.id,
+      roofSegmentId: other.id,
+      style: 'metal',
+    })
+    store.applyNodeChanges({ create: [{ node: other }, { node: custom }] })
+    expect(children(other.id)).toMatchObject([{ id: custom.id, style: 'metal' }])
+  })
+
   test('regenerates default ridge vents when the host ridge geometry changes', () => {
     const roof = RoofNode.parse({ id: 'roof_test' as never, children: [] })
     const segment = RoofSegmentNode.parse({
@@ -91,7 +118,7 @@ describe('roof segment default ridge vents', () => {
     ).toBe(true)
   })
 
-  test('regenerates default ridge vents when the gable overhang changes', () => {
+  test('updates the span without losing the specified cap when pitch and gable overhang change', () => {
     const roof = RoofNode.parse({ id: 'roof_test' as never, children: [] })
     const segment = RoofSegmentNode.parse({
       id: 'rseg_test' as never,
@@ -101,7 +128,17 @@ describe('roof segment default ridge vents', () => {
       depth: 8,
       gableOverhang: 0,
     })
-    const defaults = createDefaultRidgeVentsForSegment(segment)
+    const finish = {
+      style: 'metal' as const,
+      width: 0.24,
+      height: 0.055,
+      materialPreset: 'preset-zinc',
+      endCaps: false,
+    }
+    const defaults = createDefaultRidgeVentsForSegment(segment).map((vent) => ({
+      ...vent,
+      ...finish,
+    }))
     useScene.getState().setScene(
       {
         [roof.id]: { ...roof, children: [segment.id] } as AnyNode,
@@ -118,7 +155,7 @@ describe('roof segment default ridge vents', () => {
 
     useScene
       .getState()
-      .updateNode(segment.id as AnyNodeId, { gableOverhang: 0.9 } as Partial<AnyNode>)
+      .updateNode(segment.id as AnyNodeId, { gableOverhang: 0.9, pitch: 6 } as Partial<AnyNode>)
 
     const next = useScene.getState().nodes[segment.id as AnyNodeId] as RoofSegmentNode
     const lengths = next.children
@@ -127,6 +164,7 @@ describe('roof segment default ridge vents', () => {
     const expected = createDefaultRidgeVentsForSegment(next).map((vent) => vent.length)
     expect(lengths).toEqual(expected)
     expect(lengths[0]).toBeGreaterThan(defaults[0]?.length ?? 0)
+    expect(useScene.getState().nodes[next.children[0] as AnyNodeId]).toMatchObject(finish)
   })
 
   test('does not regenerate default ridge vents when only trim changes', () => {

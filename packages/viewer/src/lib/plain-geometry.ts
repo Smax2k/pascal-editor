@@ -26,6 +26,8 @@ import {
   type Side,
   Vector3,
 } from 'three'
+import type { NodeMaterial } from 'three/webgpu'
+import { setFloorPattern } from './floor-pattern'
 import {
   type ColorPreset,
   createMaterial,
@@ -33,6 +35,7 @@ import {
   createMaterialFromPresetRef,
   createSurfaceRoleMaterial,
   glassMaterial,
+  junctionMaterial,
   type RenderShading,
   registerMaterialCacheCleanup,
   resolveMaterialRef,
@@ -109,6 +112,23 @@ export function materialForGeometrySlot(
     )
   } else {
     resolved = resolveMaterialRef(slot.materialRef, appearance.materials, shading)
+    if (resolved && slot.variant === 'junction') return junctionMaterial(resolved)
+    if (
+      resolved &&
+      (slot.variant === 'floor-boards' || slot.variant === 'floor-tiles') &&
+      isNodeMaterial(resolved) &&
+      !resolved.transparent &&
+      !('map' in resolved && resolved.map)
+    ) {
+      const key = `${slot.variant}:${resolved.uuid}`
+      const cached = materialCache.get(key)
+      if (cached) return cached
+      const floor = resolved.clone() as NodeMaterial
+      setFloorPattern(floor, slot.variant === 'floor-boards')
+      floor.userData.__pascalCachedMaterial = true
+      materialCache.set(key, floor)
+      return floor
+    }
     if (!resolved) resolved = resolveMaterialRef(slot.fallbackRef, appearance.materials, shading)
     if (!resolved && slot.presetRef) {
       resolved =
@@ -131,7 +151,12 @@ export function materialForGeometrySlot(
         sceneTheme,
       )
     if (!resolved && slot.defaultRef)
-      resolved = resolveSlotDefaultMaterial(slot.defaultRef, shading, slot.default?.roughness)
+      resolved = resolveSlotDefaultMaterial(
+        slot.defaultRef,
+        shading,
+        slot.default?.roughness,
+        slot.variant === 'junction',
+      )
   }
 
   const targetSide = resolved?.side === BackSide ? BackSide : resolveThreeSide(side)

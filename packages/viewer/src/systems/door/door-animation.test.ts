@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { DoorNode } from '@pascal-app/core'
 import * as THREE from 'three'
 import { buildDoorPreviewMesh, poseDoorMovingParts } from '../../index'
+import { buildDoorDraft } from './door-recipe'
 
 // The named moving group each operation-door builder emits at the closed pose.
 const MOVING_GROUP: Record<string, string> = {
@@ -91,6 +92,60 @@ for (const slidingStyle of ['patio', 'bypass'] as const) {
             })
             expect(pulls).toBeGreaterThan(0)
           }
+        }
+      })
+    }
+  }
+}
+
+for (const leafCount of [2, 3, 4] as const) {
+  for (const slidingTracks of [2, 3, 4] as const) {
+    if (slidingTracks > leafCount) continue
+    for (const slideDirection of ['left', 'right'] as const) {
+      test(`${leafCount} panels on ${slidingTracks} explicit tracks, stacking ${slideDirection}`, () => {
+        const depth = 0.016 + 0.043 * slidingTracks
+        const door = DoorNode.parse({
+          doorType: 'sliding',
+          leafCount,
+          slidingTracks,
+          slideDirection,
+          width: 3,
+          frameThickness: 0.02,
+          frameDepth: depth,
+          segments: [{ type: 'glass', heightRatio: 1, columnRatios: [1] }],
+        })
+        const root = buildDoorDraft(door)
+        const groups = root.children.filter((c) => c.name.startsWith('door-sliding-active'))
+        expect(groups.length).toBe(leafCount)
+        const boxes = (t: number) => {
+          expect(poseDoorMovingParts(door, root, t)).toBe(true)
+          root.updateMatrixWorld(true)
+          return groups.map((group) => new THREE.Box3().setFromObject(group))
+        }
+        const closed = boxes(0)
+        expect(closed[0]!.min.x).toBeCloseTo(-1.48, 5)
+        expect(closed.at(-1)!.max.x).toBeCloseTo(1.48, 5)
+        for (let i = 1; i < leafCount; i++) {
+          expect(closed[i - 1]!.max.x - closed[i]!.min.x).toBeCloseTo(0.032, 5)
+        }
+        expect(new Set(groups.map((g) => g.position.z)).size).toBe(slidingTracks)
+        for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+          const current = boxes(t)
+          for (let i = 0; i < current.length; i++) {
+            const box = current[i]!
+            expect(box.min.z).toBeGreaterThan(-depth / 2)
+            expect(box.max.z).toBeLessThan(depth / 2)
+            expect(box.min.x).toBeGreaterThan(-1.481)
+            expect(box.max.x).toBeLessThan(1.481)
+            for (const other of current.slice(i + 1)) expect(box.intersectsBox(other)).toBe(false)
+          }
+        }
+        const open = boxes(1)
+        const stacked = slideDirection === 'left' ? open[0]! : open.at(-1)!
+        const stackedCount = open.filter((b) => Math.abs(b.min.x - stacked.min.x) < 1e-5).length
+        expect(stackedCount).toBe(slidingTracks)
+        if (leafCount === 3 && slidingTracks === 3) {
+          expect(2.96 - (stacked.max.x - stacked.min.x)).toBeCloseTo(1.952, 5)
         }
       })
     }
