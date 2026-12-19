@@ -1695,6 +1695,7 @@ export function authorScene(
   // A room's plate and ceiling are named by its room, whose id follows its walls: a revision keeps
   // an unchanged room's, and a room it adds brings its own with it (never another room's renamed).
   const derivedIds = new Map<string, string>()
+  const regrouped: { id: string; parentId: string | null; zones: string[] }[] = []
   for (const node of Object.values(written)) {
     const zones =
       node.type === 'ceiling' && node.zoneId
@@ -1702,8 +1703,35 @@ export function authorScene(
         : node.type === 'slab' && node.plateRole === 'base'
           ? [...(node.zoneIds ?? [])].sort()
           : []
-    if (zones.length && !scaffoldIds.has(node.id))
-      derivedIds.set(node.id, mint(node.type, `${node.type}/${zones.join('+')}`))
+    if (!zones.length || scaffoldIds.has(node.id)) continue
+    const id = mint(node.type, `${node.type}/${zones.join('+')}`)
+    derivedIds.set(node.id, id)
+    if (node.type === 'slab' && !scene[id as keyof SceneNodes])
+      regrouped.push({ id: node.id, parentId: node.parentId, zones })
+  }
+  // A plate whose rooms are regrouped stays the plate of a room it keeps: the plate that room
+  // stands on now, on the same level, keeps its id (one plate each). Only the reconciler writes a
+  // plate over rooms that stay, so this one is left to it; deleted, the room would lose its floor.
+  if (regrouped.length && previous) {
+    const claimed = new Set(derivedIds.values())
+    const standing = Object.keys(previous.nodes)
+      .sort()
+      .map((id) => scene[id as keyof SceneNodes] as AnyNode | undefined)
+      .filter(
+        (plate): plate is AnyNode & { type: 'slab' } =>
+          plate?.type === 'slab' && plate.plateRole === 'base' && !!plate.zoneIds?.length,
+      )
+    for (const plate of regrouped) {
+      const holder = standing.find(
+        (old) =>
+          !claimed.has(old.id) &&
+          old.parentId === plate.parentId &&
+          old.zoneIds!.some((zone) => plate.zones.includes(zone)),
+      )
+      if (!holder) continue
+      claimed.add(holder.id)
+      derivedIds.set(plate.id, holder.id)
+    }
   }
   if (derivedIds.size) {
     let json = JSON.stringify(written)

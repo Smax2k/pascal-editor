@@ -5,6 +5,7 @@ import {
   manualSurfaceHoles,
   reconcilerOwnedFields,
 } from '../store/derived-node-guard'
+import { planOwnedFloorOpenings } from '../systems/owned-floor-openings'
 import type { SceneChanges, SceneNodes } from './types'
 
 const equal = (a: unknown, b: unknown): boolean => {
@@ -42,6 +43,44 @@ const reconcilerOwned = (current: AnyNode) =>
  * hole written by anyone else (the outline it strips silently).
  */
 const SURFACE_HOLES = new Set(['holes', 'holeMetadata'])
+
+/**
+ * What the opening planner (`planOwnedFloorOpenings`) writes on an opening a stair or an elevator
+ * cuts through a slab or ceiling: the outline, the surface it is drawn on (the first the outline
+ * crosses: a margin or a rebuilt plate moves it) and the cuts it keeps per surface, all read from
+ * the owner and the surfaces. Nothing a person draws lives there: an opening drawn by hand has no
+ * surface (the planner moves it with its owner's pose) and stays an edit like any other node.
+ */
+const OWNER_CUT = ['polygon', 'surfaceId', 'legacyPlateCuts', 'legacyCeilingCuts']
+
+const ownerCut = (node: AnyNode | undefined, scene: SceneNodes) =>
+  node?.type === 'floor-opening' &&
+  (node.source === 'stair' || node.source === 'elevator') &&
+  !!node.ownerId &&
+  !!node.surfaceId &&
+  scene[node.ownerId as keyof SceneNodes]?.type === node.source
+
+const sameOwner = (a: AnyNode, b: AnyNode) =>
+  a.type === 'floor-opening' &&
+  b.type === 'floor-opening' &&
+  a.source === b.source &&
+  a.ownerId === b.ownerId
+
+/**
+ * The owner cuts whose outline in the current scene is the planner's own: the planner, run on that
+ * scene, neither rewrites nor drops them. One it would change was reshaped by hand (or is stale):
+ * it is compared as an edit.
+ */
+function plannedOwnerCuts(current: SceneNodes) {
+  const cuts = Object.values(current).filter((node) => ownerCut(node, current))
+  if (!cuts.length) return new Set<string>()
+  const pending = new Set(
+    planOwnedFloorOpenings(current as Record<string, AnyNode>).flatMap((patch) =>
+      patch.op === 'create' ? [] : [patch.id as string],
+    ),
+  )
+  return new Set(cuts.map((node) => node.id).filter((id) => !pending.has(id)))
+}
 
 /** A value as a person edits it: every script in it without its compile. */
 const asEdited = (value: unknown): unknown => {
@@ -109,6 +148,27 @@ function merged(base: unknown, current: unknown, next: unknown, path: string): u
   )
 }
 
+const SLAB_FACES_FROM_SIDE = ['edge', 'riser', 'underside']
+
+/**
+ * A baseline as the scene loads it. A baseline is the node as written, before load: on load,
+ * migrateSlabSlots (floor-plate-migration) gives a slab with a side finish its edge, riser and
+ * underside where they are missing, the side's own finish. Only a face the current scene holds
+ * as that exact copy is discounted: a face painted otherwise, or given while the baseline had it,
+ * stays an edit, and a scene not loaded since keeps the baseline as written.
+ */
+function asLoaded(node: AnyNode | undefined, now: AnyNode | undefined) {
+  if (node?.type !== 'slab' || now?.type !== 'slab' || !node.slots?.side) return node
+  const missing = SLAB_FACES_FROM_SIDE.filter(
+    (key) => node.slots![key] === undefined && now.slots?.[key] === node.slots!.side,
+  )
+  if (!missing.length) return node
+  return {
+    ...node,
+    slots: { ...node.slots, ...Object.fromEntries(missing.map((key) => [key, node.slots!.side])) },
+  } as AnyNode
+}
+
 /** Apply a design delta against its last candidate, preserving edits made since that candidate. */
 export function authoredSceneChanges(
   current: SceneNodes,
@@ -119,9 +179,13 @@ export function authoredSceneChanges(
   const update: NonNullable<SceneChanges['update']> = []
   const remove: string[] = []
   const effective: Record<string, AnyNode> = { ...current }
+  const planned = plannedOwnerCuts(current)
+  /** Owner cuts whose outline the merge left to the planner, re-cut below from the merged owner. */
+  const recut = new Map<string, string>()
   for (const id of new Set([...Object.keys(base), ...Object.keys(next)])) {
-    const old = base[id]
     const now = current[id]
+    // Only a node the scene holds was loaded since its baseline.
+    const old = asLoaded(base[id], now)
     const desired = next[id]
     if (!old) {
       if (!desired) continue
@@ -180,6 +244,8 @@ export function authoredSceneChanges(
           for (const childId of generated) delete effective[childId]
         }
       }
+      // An opening that leaves with what cuts it: what the planner wrote on it is not an edit.
+      if (planned.has(id) && sameOwner(old, now)) for (const key of OWNER_CUT) owned.add(key)
       if (!equal(personView(now, owned), personView(old, owned)))
         refuse(
           'authored_edit_conflict',
@@ -190,6 +256,17 @@ export function authoredSceneChanges(
       delete effective[id]
     } else {
       const owned = reconcilerOwned(now)
+      if (
+        // The same owner throughout; the surface may move (a margin, a plate the design rebuilds):
+        // `planned` tells the planner's surface from one a person picked.
+        planned.has(id) &&
+        sameOwner(old, now) &&
+        sameOwner(desired, now) &&
+        ownerCut(desired, next)
+      ) {
+        for (const key of OWNER_CUT) owned.add(key)
+        recut.set(id, (now as { ownerId: string }).ownerId)
+      }
       const value = Object.fromEntries(
         [...new Set([...Object.keys(old), ...Object.keys(now), ...Object.keys(desired)])].flatMap(
           (key) => {
@@ -247,6 +324,30 @@ export function authoredSceneChanges(
         }
         update.push({ id, data: data as Partial<AnyNode> })
       }
+    }
+  }
+  if (recut.size) {
+    // The merged owner (its pose from the design, its margin as the person left it) gives the
+    // outline: what the planner writes on these openings, and only that, joins the changes.
+    const patches = planOwnedFloorOpenings(effective, { ownerIds: new Set(recut.values()) })
+    for (const patch of patches) {
+      const id = patch.op === 'create' ? patch.node.id : patch.id
+      if (!recut.has(id)) continue
+      if (patch.op !== 'update' || Object.keys(patch.data).some((key) => !OWNER_CUT.includes(key)))
+        refuse(
+          'authored_edit_conflict',
+          `The opening ${id} could not be re-cut from its owner. Preserve the current scene and resolve this change explicitly.`,
+          { path: id, mutationApplied: false },
+        )
+      effective[id] = { ...effective[id]!, ...patch.data } as AnyNode
+      const entry = update.find((change) => change.id === id)
+      const now = current[id] as Record<string, unknown>
+      const data = entry?.data ?? ({} as Record<string, unknown>)
+      for (const [key, value] of Object.entries(patch.data)) {
+        if (equal(now[key], value)) delete (data as Record<string, unknown>)[key]
+        else (data as Record<string, unknown>)[key] = value
+      }
+      if (!entry && Object.keys(data).length) update.push({ id, data: data as Partial<AnyNode> })
     }
   }
   for (const node of Object.values(effective)) {
