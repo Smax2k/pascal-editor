@@ -1,4 +1,5 @@
 export { SceneBridge } from './bridge/scene-bridge'
+export { chargerCatalogueBibliotheque, dossierBibliothequePascal } from './library-catalog'
 export { createSceneOperations, type SceneOperations } from './operations'
 export { type CreatePascalMcpServerOptions, createPascalMcpServer } from './server'
 export type {

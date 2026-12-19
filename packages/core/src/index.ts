@@ -211,6 +211,23 @@ export {
   groundPitFloorY,
   terrainOverFloors,
 } from './lib/below-grade-footprints'
+export {
+  assetDepuisEntreeBibliotheque,
+  CATEGORIES_BIBLIOTHEQUE,
+  type CategoriesBibliotheque,
+  catalogueBibliothequeDepuisManifeste,
+  type EntreeBibliotheque,
+  estObjetBibliotheque,
+  FICHIER_BIBLIOTHEQUE_VALIDE,
+  identifiantBibliotheque,
+  lireManifesteBibliotheque,
+  type ManifesteBibliotheque,
+  type ObjetBibliotheque,
+  type PoseBibliotheque,
+  PREFIXE_BIBLIOTHEQUE,
+  urlFichierBibliotheque,
+  urlModeleBibliotheque,
+} from './lib/bibliotheque'
 export * from './lib/build-mode'
 export {
   CEILING_BUILD_UP_PRESETS,

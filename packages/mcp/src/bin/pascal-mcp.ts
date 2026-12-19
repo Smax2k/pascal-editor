@@ -8,6 +8,7 @@ import { createIsolatedSceneRuntime } from '@pascal-app/core/runtime'
 import { sdfChecksFromEnv, setSdfChecks } from '@pascal-app/core/usage-field'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { version } from '../index'
+import { chargerCatalogueBibliotheque } from '../library-catalog'
 import { createPascalMcpServer } from '../server'
 import { createSceneStore, resolveDefaultDatabasePath } from '../storage'
 import { localGeometryScripts } from '../tools/local-geometry-scripts'
@@ -66,10 +67,14 @@ async function main(): Promise<void> {
     if (values.scene) bridge.loadJSON(readFileSync(values.scene, 'utf8'))
     else bridge.loadDefault()
     bridge.clearHistory()
+    // Bibliothèque 3D Villarêva locale (CC0) : remplace le catalogue par défaut
+    // quand son manifeste existe, pour que search_assets et place_items la lisent.
+    const bibliotheque = chargerCatalogueBibliotheque()
     return createPascalMcpServer({
       bridge,
       store,
       geometryScripts,
+      ...(bibliotheque ? { catalog: bibliotheque } : {}),
     })
   }
 

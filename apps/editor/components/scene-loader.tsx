@@ -13,7 +13,7 @@ import {
   type SnapshotCameraData,
 } from '@pascal-app/editor'
 import { PascalWebXRButton } from '@webxr/plugin/pascal-editor'
-import { Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
+import { Hammer, Layers, Library, Package, Palette, Settings } from 'lucide-react'
 import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -27,6 +27,7 @@ import {
 } from '@/lib/scene-signature'
 import { downloadSnapshot } from '@/lib/snapshot-download'
 import { useThumbnailAutosave } from '@/lib/use-thumbnail-autosave'
+import { BibliothequePanel } from './bibliotheque-panel'
 import { BuildTab } from './build-tab'
 import { EditorNavbar } from './editor-navbar'
 import { KitchenCommands } from './kitchen-browser'
@@ -121,6 +122,14 @@ const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
         width={32}
       />
     ),
+  },
+  {
+    id: 'bibliotheque',
+    label: /* i18n */ { id: 'app.sceneLoader.bibliotheque', message: 'Bibliothèque' },
+    component: BibliothequePanel,
+    mobileDefaultSnap: 0.5,
+    mobileIcon: <Library className="h-5 w-5" />,
+    icon: <Library aria-hidden="true" className="h-7 w-7 text-muted-foreground" />,
   },
   {
     id: 'settings',

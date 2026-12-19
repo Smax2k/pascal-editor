@@ -23,7 +23,9 @@ import { webXRHostPanel, webXRPlugin } from '@webxr/plugin'
 configureViewer({
   sfxBaseUrl: '/audios/sfx',
   iconsBaseUrl: '/icons',
-  assetsBaseUrl: process.env.NEXT_PUBLIC_ASSETS_CDN_URL,
+  // Origine locale par défaut : les objets de la bibliothèque Villarêva sont
+  // servis par /api/bibliotheque sur l'hôte de l'éditeur.
+  assetsBaseUrl: process.env.NEXT_PUBLIC_ASSETS_CDN_URL || '',
   storageUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
 })
 
