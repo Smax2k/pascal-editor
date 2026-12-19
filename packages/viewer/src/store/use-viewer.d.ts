@@ -35,6 +35,8 @@ type ViewerState = {
   setShowScans: (show: boolean) => void
   showGuides: boolean
   setShowGuides: (show: boolean) => void
+  guideVisibility: Record<string, boolean>
+  setGuideVisibility: (ids: string[], visible: boolean) => void
   setSelection: (updates: Partial<SelectionPath>) => void
   resetSelection: () => void
   outliner: Outliner

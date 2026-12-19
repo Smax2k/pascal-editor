@@ -32,6 +32,7 @@ import { BuildTab } from './build-tab'
 import { EditorNavbar } from './editor-navbar'
 import { KitchenCommands } from './kitchen-browser'
 import { PaintPanel } from './paint-panel'
+import { SurveyPlanButton } from './survey-plan-button'
 import { EditorViewerToolbarLeft, EditorViewerToolbarRight } from './viewer-toolbar'
 import { useWebXRFeature, useWebXRInstalled, WebXRFeatureRuntime } from './webxr-feature-gate'
 
@@ -451,6 +452,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           />
         }
       />
+      <SurveyPlanButton preview />
     </div>
   )
 }

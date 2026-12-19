@@ -554,7 +554,7 @@ export {
   setGeometryFailure,
   useGeometryStatus,
 } from './systems/geometry/geometry-status'
-export { GuideSystem } from './systems/guide/guide-system'
+export { GuideSystem, isGuideVisible } from './systems/guide/guide-system'
 export {
   InteractiveSystem,
   type InteractiveSystemProps,

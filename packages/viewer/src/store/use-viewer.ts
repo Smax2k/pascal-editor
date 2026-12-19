@@ -242,6 +242,8 @@ type ViewerState = {
 
   showGuides: boolean
   setShowGuides: (show: boolean) => void
+  guideVisibility: Record<string, boolean>
+  setGuideVisibility: (ids: string[], visible: boolean) => void
 
   showGrid: boolean
   setShowGrid: (show: boolean) => void
@@ -840,6 +842,14 @@ const useViewer = create<ViewerState>()(
         }),
 
       showGuides: true,
+      guideVisibility: {},
+      setGuideVisibility: (ids, visible) =>
+        set((state) => ({
+          guideVisibility: {
+            ...state.guideVisibility,
+            ...Object.fromEntries(ids.map((id) => [id, visible])),
+          },
+        })),
       setShowGuides: (show) =>
         set((state) => {
           const projectPreferences = { ...(state.projectPreferences || {}) }
@@ -943,6 +953,7 @@ const useViewer = create<ViewerState>()(
             framingShown: false,
             showScans: prefs.showScans ?? true,
             showGuides: prefs.showGuides ?? true,
+            guideVisibility: {},
             showGrid: prefs.showGrid ?? true,
             showMeasurements: prefs.showMeasurements ?? true,
           })

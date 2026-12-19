@@ -66,7 +66,7 @@ import {
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
 import { useSegmentDraftChain, useWallSnapIndicator } from '@pascal-app/editor'
-import { getSceneTheme, useViewer } from '@pascal-app/viewer'
+import { getSceneTheme, isGuideVisible, useViewer } from '@pascal-app/viewer'
 import {
   createFloorplanNavigationSyncScheduler,
   FloorplanCompassButton,
@@ -5012,6 +5012,7 @@ export function FloorplanPanel({
   const storedDrawingType = useDrawingView((state) => state.drawingType)
   const activeDrawingType = sitePlanAvailable ? storedDrawingType : 'floor-plan'
   const showGuides = useViewer((state) => state.showGuides)
+  const guideVisibility = useViewer((state) => state.guideVisibility)
   const setShowGuides = useViewer((state) => state.setShowGuides)
   const selectedItem = useEditor((state) => state.selectedItem)
 
@@ -5442,8 +5443,8 @@ export function FloorplanPanel({
       return []
     }
 
-    return levelGuides.filter((guide) => guide.visible !== false)
-  }, [levelGuides, showGuides])
+    return levelGuides.filter((guide) => isGuideVisible(guide, guideVisibility))
+  }, [guideVisibility, levelGuides, showGuides])
   const guideById = useMemo(
     () => new Map(levelGuides.map((guide) => [guide.id, guide] as const)),
     [levelGuides],
@@ -5474,7 +5475,7 @@ export function FloorplanPanel({
   }, [guideTransformDraft, visibleGuides])
   const isGuideTraceVisible = displayGuides.some((guide) => guide.opacity > 0 && guide.scale > 0)
   const selectedGuideId =
-    selectedReferenceId && guideById.has(selectedReferenceId as GuideNode['id'])
+    selectedReferenceId && visibleGuides.some((guide) => guide.id === selectedReferenceId)
       ? (selectedReferenceId as GuideNode['id'])
       : null
   const selectedGuide = useMemo(

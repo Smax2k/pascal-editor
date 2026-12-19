@@ -1,7 +1,7 @@
 'use client'
 
 import { type GuideNode, useRegistry } from '@pascal-app/core'
-import { useAssetUrl, useViewer } from '@pascal-app/viewer'
+import { isGuideVisible, useAssetUrl, useViewer } from '@pascal-app/viewer'
 import { useLoader } from '@react-three/fiber'
 import { Suspense, useEffect, useMemo, useRef } from 'react'
 import { DoubleSide, type Group, PlaneGeometry, type Texture, TextureLoader } from 'three'
@@ -9,19 +9,14 @@ import { float, texture } from 'three/tsl'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 
 export const GuideRenderer = ({ node }: { node: GuideNode }) => {
-  const showGuides = useViewer((s) => s.showGuides)
+  const visible = useViewer((s) => s.showGuides && isGuideVisible(node, s.guideVisibility))
   const ref = useRef<Group>(null!)
   useRegistry(node.id, 'guide', ref)
 
   const resolvedUrl = useAssetUrl(node.url)
 
   return (
-    <group
-      position={node.position}
-      ref={ref}
-      rotation={[0, node.rotation[1], 0]}
-      visible={showGuides && node.visible !== false}
-    >
+    <group position={node.position} ref={ref} rotation={[0, node.rotation[1], 0]} visible={visible}>
       {resolvedUrl && (
         <Suspense>
           <GuidePlane opacity={node.opacity} scale={node.scale} url={resolvedUrl} />

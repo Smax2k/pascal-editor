@@ -1,19 +1,27 @@
-import { sceneRegistry } from '@pascal-app/core'
+import { type GuideNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { useEffect } from 'react'
 import useViewer from '../../store/use-viewer'
 
+export function isGuideVisible(guide: GuideNode, overrides: Record<string, boolean>) {
+  return (
+    guide.visible !== false && (overrides[guide.id] ?? guide.metadata?.hiddenByDefault !== true)
+  )
+}
+
 export const GuideSystem = () => {
   const showGuides = useViewer((state) => state.showGuides)
+  const overrides = useViewer((state) => state.guideVisibility)
 
   useEffect(() => {
     const guides = sceneRegistry.byType.guide || new Set()
     guides.forEach((guideId) => {
       const node = sceneRegistry.nodes.get(guideId)
-      if (node) {
-        node.visible = showGuides
+      const guide = useScene.getState().nodes[guideId]
+      if (node && guide?.type === 'guide') {
+        node.visible = showGuides && isGuideVisible(guide, overrides)
       }
     })
-  }, [showGuides])
+  }, [showGuides, overrides])
 
   return null
 }

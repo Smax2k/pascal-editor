@@ -1,7 +1,8 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // include Bun ambient types in its production declaration build.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { useViewer } from '../index'
+import { GuideNode } from '@pascal-app/core'
+import { isGuideVisible, useViewer } from '../index'
 import { resolveDaylightSite } from '../lib/daylight/location'
 import { groundVeiled, siteGroundShown } from './use-viewer'
 
@@ -19,6 +20,38 @@ const resetMeasurementPreferences = () => {
 
 beforeEach(resetMeasurementPreferences)
 afterEach(resetMeasurementPreferences)
+
+describe('reference image display', () => {
+  test('toggles a reference independently without changing the model or the next project', () => {
+    const viewer = useViewer.getState()
+    viewer.setProjectId('project-a')
+    const guide = GuideNode.parse({
+      id: 'guide_survey',
+      type: 'guide',
+      url: '/survey.png',
+      metadata: { hiddenByDefault: true },
+    })
+    const visible = () => isGuideVisible(guide, useViewer.getState().guideVisibility)
+    expect(visible()).toBe(false)
+    viewer.setGuideVisibility([guide.id], true)
+    expect(visible()).toBe(true)
+    expect(isGuideVisible({ ...guide, visible: false }, useViewer.getState().guideVisibility)).toBe(
+      false,
+    )
+    viewer.setGuideVisibility([guide.id], false)
+    expect(visible()).toBe(false)
+    expect(
+      isGuideVisible(
+        { ...guide, id: 'guide_other', metadata: {} },
+        useViewer.getState().guideVisibility,
+      ),
+    ).toBe(true)
+    viewer.setGuideVisibility([guide.id], true)
+    viewer.setProjectId('project-b')
+    expect(visible()).toBe(false)
+    viewer.setProjectId(null)
+  })
+})
 
 describe('measurement display preferences', () => {
   test('stores global visibility per project and defaults new projects to visible', () => {

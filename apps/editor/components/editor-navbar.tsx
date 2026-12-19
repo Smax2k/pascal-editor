@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { PascalMark } from './app-shell'
 import { SharePanel } from './share-panel'
+import { SurveyPlanButton } from './survey-plan-button'
 
 interface EditorNavbarProps {
   sceneId: string
@@ -99,6 +100,7 @@ export function EditorNavbar({ sceneId, name, onRename }: EditorNavbarProps) {
       </div>
 
       <div className="flex-1" />
+      <SurveyPlanButton />
 
       <button
         aria-label={i18n._({ id: 'app.editorNavbar.preview', message: 'Preview' })}
