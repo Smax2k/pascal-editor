@@ -18,6 +18,7 @@ export const CATEGORIES_BIBLIOTHEQUE: CategoriesBibliotheque = {
   'salle-de-bain': { nom: 'Salle de bain', pascal: 'bathroom' },
   electromenager: { nom: 'Électroménager', pascal: 'appliance' },
   eclairage: { nom: 'Éclairage', pascal: 'furniture' },
+  chauffage: { nom: 'Chauffage et climatisation', pascal: 'appliance' },
   decoration: { nom: 'Décoration', pascal: 'furniture' },
   jardin: { nom: 'Jardin et terrasse', pascal: 'outdoor' },
   vegetation: { nom: 'Végétation', pascal: 'outdoor' },
